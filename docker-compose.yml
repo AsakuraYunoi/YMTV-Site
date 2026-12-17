@@ -1,0 +1,53 @@
+# ==============================================================================
+# YMTV Docker Compose 编排配置
+# 所有端口、宿主机挂载目录、R2 对象存储凭证与容器路径均通过 .env 变量暴露。
+# ==============================================================================
+
+services:
+  ymtv-web:
+    image: ymtv-web:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${APP_CONTAINER_NAME:-ymtv-web}
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定宿主机回环 127.0.0.1:8192，由 Caddy / Nginx 反向代理终止 TLS
+      - "${APP_HOST_PORT:-127.0.0.1:8192}:${APP_CONTAINER_PORT:-8192}"
+    environment:
+      - LISTEN_ADDR=${LISTEN_ADDR:-0.0.0.0:8192}
+      - DATA_DIR=${DATA_DIR:-/app/data}
+      - CONFIG_PATH=${CONFIG_PATH:-/app/config.yaml}
+      - FRONTEND_DIST=${FRONTEND_DIST:-/app/frontend/dist}
+      - RUST_LOG=${RUST_LOG:-ymtv_server=info,ymtv_server_lib=info,tower_http=warn}
+      - PUBLIC_URL=${PUBLIC_URL:-https://ymtv.yunoi.online}
+      - FRONTEND_ORIGIN=${FRONTEND_ORIGIN:-http://localhost:8192}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:8192,https://ymtv.yunoi.online}
+      - DEV_MODE=${DEV_MODE:-false}
+      - SECURE_COOKIES=${SECURE_COOKIES:-true}
+      # Cloudflare R2 对象存储（ymtv-data）
+      - R2_ACCOUNT_ID=${R2_ACCOUNT_ID:-}
+      - R2_ENDPOINT=${R2_ENDPOINT:-}
+      - R2_BUCKET_NAME=${R2_BUCKET_NAME:-ymtv-data}
+      - R2_SITE_RESOURCE_BUCKET=${R2_SITE_RESOURCE_BUCKET:-ymtv-data}
+      - R2_REGION=${R2_REGION:-auto}
+      - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID:-}
+      - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-}
+      - R2_PUBLIC_BASE_URL=${R2_PUBLIC_BASE_URL:-}
+    volumes:
+      - ${APP_DATA_HOST_DIR:-./data}:${DATA_DIR:-/app/data}
+      - ${APP_CONFIG_HOST_FILE:-./config.yaml}:${CONFIG_PATH:-/app/config.yaml}
+    networks:
+      - default
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8192/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    driver: bridge
+    name: ${APP_DOCKER_NETWORK:-ymtv_default}

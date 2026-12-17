@@ -1,0 +1,470 @@
+[
+  {
+    "id": "dji",
+    "name": "大疆",
+    "categories": [
+      {
+        "id": "dji-drone",
+        "name": "无人机",
+        "models": [
+          {
+            "id": "dji-mavic3pro",
+            "name": "Mavic 3 Pro"
+          },
+          {
+            "id": "dji-mavic3classic",
+            "name": "Mavic 3 Classic"
+          },
+          {
+            "id": "dji-air3",
+            "name": "Air 3"
+          },
+          {
+            "id": "dji-mini4pro",
+            "name": "Mini 4 Pro"
+          },
+          {
+            "id": "dji-avata2",
+            "name": "Avata 2"
+          },
+          {
+            "id": "dji-inspire3",
+            "name": "Inspire 3"
+          }
+        ]
+      },
+      {
+        "id": "dji-action",
+        "name": "运动相机",
+        "models": [
+          {
+            "id": "dji-osmo-action4",
+            "name": "Osmo Action 4"
+          },
+          {
+            "id": "dji-osmo-action3",
+            "name": "Osmo Action 3"
+          },
+          {
+            "id": "dji-osmo-pocket3",
+            "name": "Osmo Pocket 3"
+          }
+        ]
+      },
+      {
+        "id": "dji-gimbal",
+        "name": "稳定器",
+        "models": [
+          {
+            "id": "dji-rs4",
+            "name": "RS 4"
+          },
+          {
+            "id": "dji-rs4pro",
+            "name": "RS 4 Pro"
+          },
+          {
+            "id": "dji-rs3mini",
+            "name": "RS 3 Mini"
+          },
+          {
+            "id": "dji-rsc2",
+            "name": "RSC 2"
+          },
+          {
+            "id": "dji-ronin4d",
+            "name": "Ronin 4D"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "nikon",
+    "name": "尼康",
+    "categories": [
+      {
+        "id": "nikon-mirrorless",
+        "name": "微单",
+        "models": [
+          {
+            "id": "nikon-z9",
+            "name": "Z9"
+          },
+          {
+            "id": "nikon-z8",
+            "name": "Z8"
+          },
+          {
+            "id": "nikon-z7ii",
+            "name": "Z7 II"
+          },
+          {
+            "id": "nikon-z6iii",
+            "name": "Z6 III"
+          },
+          {
+            "id": "nikon-z5ii",
+            "name": "Z5 II"
+          },
+          {
+            "id": "nikon-zf",
+            "name": "Zf"
+          },
+          {
+            "id": "nikon-zfc",
+            "name": "Z fc"
+          },
+          {
+            "id": "nikon-z50ii",
+            "name": "Z50 II"
+          },
+          {
+            "id": "nikon-z30",
+            "name": "Z30"
+          }
+        ]
+      },
+      {
+        "id": "nikon-dslr",
+        "name": "单反",
+        "models": [
+          {
+            "id": "nikon-d6",
+            "name": "D6"
+          },
+          {
+            "id": "nikon-d850",
+            "name": "D850"
+          },
+          {
+            "id": "nikon-d780",
+            "name": "D780"
+          },
+          {
+            "id": "nikon-d7500",
+            "name": "D7500"
+          },
+          {
+            "id": "nikon-d5600",
+            "name": "D5600"
+          },
+          {
+            "id": "nikon-d3500",
+            "name": "D3500"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "sony",
+    "name": "索尼",
+    "categories": [
+      {
+        "id": "sony-mirrorless",
+        "name": "微单",
+        "models": [
+          {
+            "id": "sony-a1ii",
+            "name": "Alpha 1 II"
+          },
+          {
+            "id": "sony-a9iii",
+            "name": "Alpha 9 III"
+          },
+          {
+            "id": "sony-a7rv",
+            "name": "Alpha 7R V"
+          },
+          {
+            "id": "sony-a7iv",
+            "name": "Alpha 7 IV"
+          },
+          {
+            "id": "sony-a7cii",
+            "name": "Alpha 7C II"
+          },
+          {
+            "id": "sony-a6700",
+            "name": "Alpha 6700"
+          },
+          {
+            "id": "sony-zve1",
+            "name": "ZV-E1"
+          },
+          {
+            "id": "sony-zve10ii",
+            "name": "ZV-E10 II"
+          },
+          {
+            "id": "sony-fx3",
+            "name": "FX3"
+          },
+          {
+            "id": "sony-fx30",
+            "name": "FX30"
+          }
+        ]
+      },
+      {
+        "id": "sony-dslr",
+        "name": "单反",
+        "models": [
+          {
+            "id": "sony-a99ii",
+            "name": "Alpha 99 II"
+          },
+          {
+            "id": "sony-a77ii",
+            "name": "Alpha 77 II"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "canon",
+    "name": "佳能",
+    "categories": [
+      {
+        "id": "canon-mirrorless",
+        "name": "微单",
+        "models": [
+          {
+            "id": "canon-r1",
+            "name": "EOS R1"
+          },
+          {
+            "id": "canon-r3",
+            "name": "EOS R3"
+          },
+          {
+            "id": "canon-r5ii",
+            "name": "EOS R5 Mark II"
+          },
+          {
+            "id": "canon-r6iii",
+            "name": "EOS R6 Mark III"
+          },
+          {
+            "id": "canon-r8",
+            "name": "EOS R8"
+          },
+          {
+            "id": "canon-r50",
+            "name": "EOS R50"
+          },
+          {
+            "id": "canon-r100",
+            "name": "EOS R100"
+          },
+          {
+            "id": "canon-r7",
+            "name": "EOS R7"
+          },
+          {
+            "id": "canon-r10",
+            "name": "EOS R10"
+          }
+        ]
+      },
+      {
+        "id": "canon-dslr",
+        "name": "单反",
+        "models": [
+          {
+            "id": "canon-1dxiii",
+            "name": "EOS-1D X Mark III"
+          },
+          {
+            "id": "canon-5dmarkiv",
+            "name": "EOS 5D Mark IV"
+          },
+          {
+            "id": "canon-6dmarkii",
+            "name": "EOS 6D Mark II"
+          },
+          {
+            "id": "canon-90d",
+            "name": "EOS 90D"
+          },
+          {
+            "id": "canon-850d",
+            "name": "EOS 850D"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fujifilm",
+    "name": "富士",
+    "categories": [
+      {
+        "id": "fuji-medium",
+        "name": "中画幅无反",
+        "models": [
+          {
+            "id": "fuji-gfx100ii",
+            "name": "GFX 100 II"
+          },
+          {
+            "id": "fuji-gfx100sii",
+            "name": "GFX 100S II"
+          },
+          {
+            "id": "fuji-gfx50sii",
+            "name": "GFX 50S II"
+          }
+        ]
+      },
+      {
+        "id": "fuji-apsc",
+        "name": "APS-C无反",
+        "models": [
+          {
+            "id": "fuji-xh2s",
+            "name": "X-H2S"
+          },
+          {
+            "id": "fuji-xh2",
+            "name": "X-H2"
+          },
+          {
+            "id": "fuji-xt5",
+            "name": "X-T5"
+          },
+          {
+            "id": "fuji-xt50",
+            "name": "X-T50"
+          },
+          {
+            "id": "fuji-xs20",
+            "name": "X-S20"
+          },
+          {
+            "id": "fuji-xpro3",
+            "name": "X-Pro3"
+          },
+          {
+            "id": "fuji-xe5",
+            "name": "X-E5"
+          },
+          {
+            "id": "fuji-xm5",
+            "name": "X-M5"
+          },
+          {
+            "id": "fuji-x100vi",
+            "name": "X100VI"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "insta360",
+    "name": "影石",
+    "categories": [
+      {
+        "id": "insta-action",
+        "name": "运动相机",
+        "models": [
+          {
+            "id": "insta-acepro2",
+            "name": "Ace Pro 2"
+          },
+          {
+            "id": "insta-go3s",
+            "name": "GO 3S"
+          },
+          {
+            "id": "insta-go-ultra",
+            "name": "GO Ultra"
+          }
+        ]
+      },
+      {
+        "id": "insta-panorama",
+        "name": "全景相机",
+        "models": [
+          {
+            "id": "insta-x4",
+            "name": "X4"
+          },
+          {
+            "id": "insta-x5",
+            "name": "X5"
+          },
+          {
+            "id": "insta-x3",
+            "name": "X3"
+          },
+          {
+            "id": "insta-one-rs",
+            "name": "ONE RS"
+          },
+          {
+            "id": "insta-one-x2",
+            "name": "ONE X2"
+          }
+        ]
+      },
+      {
+        "id": "insta-gimbal",
+        "name": "手机稳定器",
+        "models": [
+          {
+            "id": "insta-flow",
+            "name": "Flow 系列"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "gopro",
+    "name": "GoPro",
+    "categories": [
+      {
+        "id": "gopro-action",
+        "name": "运动相机",
+        "models": [
+          {
+            "id": "gopro-hero13",
+            "name": "HERO13 Black"
+          },
+          {
+            "id": "gopro-hero12",
+            "name": "HERO12 Black"
+          },
+          {
+            "id": "gopro-hero11",
+            "name": "HERO11 Black"
+          },
+          {
+            "id": "gopro-hero10",
+            "name": "HERO10 Black"
+          },
+          {
+            "id": "gopro-hero11mini",
+            "name": "HERO11 Black Mini"
+          },
+          {
+            "id": "gopro-max",
+            "name": "MAX"
+          },
+          {
+            "id": "gopro-max2",
+            "name": "MAX2"
+          },
+          {
+            "id": "gopro-lit-hero",
+            "name": "LIT HERO"
+          }
+        ]
+      }
+    ]
+  }
+]

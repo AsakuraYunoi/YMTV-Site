@@ -1,0 +1,170 @@
+{
+  "members": [
+    {
+      "id": "m23",
+      "name": "小六子",
+      "avatar": null,
+      "cohort": 2001,
+      "direction": "指导教师",
+      "role": "super_admin",
+      "isRegistered": false,
+      "bio": "",
+      "equipmentModelIds": [],
+      "createdAt": "2026-10-29T06:46:30.84563+00:00"
+    }
+  ],
+  "activities": [],
+  "carousel": [
+    {
+      "id": "slide-poster",
+      "image": "/api/site-resource/assets/carousel-poster.jpg",
+      "title": "当你推开609的门——",
+      "summary": "我们齐心协力 无限进步",
+      "link": "/share",
+      "online": true,
+      "order": 0
+    },
+    {
+      "id": "slide-moon",
+      "image": "/api/site-resource/assets/carousel-moon.jpg",
+      "title": "用镜头记录校园风光",
+      "summary": "夜色里的教学楼与一轮明月，是我们镜头中最熟悉的校园日常。",
+      "link": "/share",
+      "online": true,
+      "order": 1
+    },
+    {
+      "id": "slide-clouds",
+      "image": "/api/site-resource/assets/carousel-clouds.jpg",
+      "title": "慢观云卷云舒",
+      "summary": "抬起头看看盛夏的积云，让脚步慢下来，等一场云卷云舒。",
+      "link": "/share",
+      "online": true,
+      "order": 2
+    }
+  ],
+  "roles": [
+    {
+      "id": "super_admin",
+      "name": "超级管理员",
+      "description": "管理全站内容、成员权限、活动、设备、储存卡与首页轮播。"
+    },
+    {
+      "id": "member",
+      "name": "电视台成员",
+      "description": "参与作品交流与拍摄活动，维护本人的作品、设备与储存卡信息。"
+    }
+  ],
+  "permissions": [
+    {
+      "id": "note.create",
+      "label": "发布笔记",
+      "group": "内容发布"
+    },
+    {
+      "id": "note.manage_own",
+      "label": "维护本人作品",
+      "group": "内容发布"
+    },
+    {
+      "id": "comment.create",
+      "label": "发表评论",
+      "group": "内容发布"
+    },
+    {
+      "id": "activity.view",
+      "label": "查看活动进程",
+      "group": "活动协作"
+    },
+    {
+      "id": "activity.manage_own",
+      "label": "维护本人参与活动",
+      "group": "活动协作"
+    },
+    {
+      "id": "activity.copy_own",
+      "label": "更新本人活动拷卡状态",
+      "group": "活动协作"
+    },
+    {
+      "id": "equipment.manage_own",
+      "label": "维护本人拍摄设备",
+      "group": "个人资产"
+    },
+    {
+      "id": "storage.manage_own",
+      "label": "维护本人储存卡",
+      "group": "个人资产"
+    },
+    {
+      "id": "admin.access",
+      "label": "进入运营管理后台",
+      "group": "运营管理"
+    },
+    {
+      "id": "member.manage",
+      "label": "成员管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "activity.manage_all",
+      "label": "活动管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "equipment.catalog.manage",
+      "label": "设备目录管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "storage.manage_all",
+      "label": "储存卡管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "note.manage_all",
+      "label": "交流分享管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "carousel.manage",
+      "label": "首页轮播管理",
+      "group": "运营管理"
+    },
+    {
+      "id": "role.manage",
+      "label": "角色与权限管理",
+      "group": "运营管理"
+    }
+  ],
+  "rolePermissions": {
+    "super_admin": [
+      "note.create",
+      "note.manage_own",
+      "comment.create",
+      "activity.view",
+      "activity.manage_own",
+      "activity.copy_own",
+      "equipment.manage_own",
+      "storage.manage_own",
+      "admin.access",
+      "member.manage",
+      "activity.manage_all",
+      "equipment.catalog.manage",
+      "storage.manage_all",
+      "note.manage_all",
+      "carousel.manage",
+      "role.manage"
+    ],
+    "member": [
+      "note.create",
+      "note.manage_own",
+      "comment.create",
+      "activity.view",
+      "activity.manage_own",
+      "activity.copy_own",
+      "equipment.manage_own",
+      "storage.manage_own"
+    ]
+  }
+}

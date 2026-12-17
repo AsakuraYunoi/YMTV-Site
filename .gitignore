@@ -1,0 +1,23 @@
+# 构建产物与依赖缓存
+target/
+frontend/node_modules/
+frontend/dist/
+release-docker/
+.venv/
+**/__pycache__/
+.DS_Store
+
+# 运行时数据与数据库
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.bak
+
+# 真实环境配置与密钥（仅提交 *.example* 模板）
+.env
+config.yaml
+ymtv.toml

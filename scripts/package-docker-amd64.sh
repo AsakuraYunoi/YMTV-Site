@@ -187,10 +187,19 @@ cp -R "$PROJECT_DIR/frontend/src" "$STAGE_DIR/frontend/src"
 # 清理隐藏垃圾文件
 find "$STAGE_DIR" -name ".DS_Store" -delete 2>/dev/null || true
 
-# 可选打包本地 SQLite 数据库（仅拷贝主库文件，避免带入临时文件）
+# 可选打包本地 SQLite 数据库（使用在线备份 API 自动合并 WAL，确保数据完整）
 if [ "$CFG_INCLUDE_SQLITE" = "yes" ] && [ -f "$PROJECT_DIR/data/ymtv.sqlite" ]; then
-    cp -f "$PROJECT_DIR/data/ymtv.sqlite" "$STAGE_DIR/data/ymtv.sqlite"
-    echo -e "${GREEN}✓ 已包含本地 SQLite 数据库: data/ymtv.sqlite${NC}"
+    python3 - "$PROJECT_DIR/data/ymtv.sqlite" "$STAGE_DIR/data/ymtv.sqlite" <<'PYBACKUP'
+import sqlite3, sys
+src_path, dst_path = sys.argv[1], sys.argv[2]
+src = sqlite3.connect(src_path)
+dst = sqlite3.connect(dst_path)
+with dst:
+    src.backup(dst)
+dst.close()
+src.close()
+PYBACKUP
+    echo -e "${GREEN}✓ 已包含本地 SQLite 完整快照（已合并 WAL）: data/ymtv.sqlite${NC}"
 fi
 
 echo -e "\n${CYAN}>>> [2/3] 生成服务器端配置文件 (.env / config.yaml / docker-compose.yml / deploy.sh)...${NC}"

@@ -53,14 +53,6 @@ fn default_presign_get_ttl() -> u64 {
     900
 }
 
-fn default_student_id() -> String {
-    "0000001".to_string()
-}
-
-fn default_admin_name() -> String {
-    "小六子".to_string()
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerSettings {
@@ -146,23 +138,45 @@ impl Default for StorageSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AdminConfig {
-    #[serde(default = "default_student_id")]
-    pub student_id: String,
-    #[serde(default = "default_admin_name")]
-    pub name: String,
-    #[serde(default)]
-    pub password: String,
+fn default_yunopass_base_url() -> String {
+    "https://account.yunoi.online".to_string()
 }
 
-impl Default for AdminConfig {
+fn default_yunopass_client_id() -> String {
+    "YMTV-web".to_string()
+}
+
+fn default_yunopass_pool_id() -> String {
+    "YMTV".to_string()
+}
+
+fn default_turnstile_site_key() -> String {
+    "0x4AAAAAAG3ZZxwz4JVsfHbH".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YunoPassSettings {
+    #[serde(default = "default_yunopass_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_yunopass_client_id")]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+    #[serde(default = "default_yunopass_pool_id")]
+    pub pool_id: String,
+    #[serde(default = "default_turnstile_site_key")]
+    pub turnstile_site_key: String,
+}
+
+impl Default for YunoPassSettings {
     fn default() -> Self {
         Self {
-            student_id: default_student_id(),
-            name: default_admin_name(),
-            password: String::new(),
+            base_url: default_yunopass_base_url(),
+            client_id: default_yunopass_client_id(),
+            client_secret: String::new(),
+            pool_id: default_yunopass_pool_id(),
+            turnstile_site_key: default_turnstile_site_key(),
         }
     }
 }
@@ -178,7 +192,7 @@ pub struct AppConfig {
     pub server: ServerSettings,
     pub cors: CorsSettings,
     pub storage: StorageSettings,
-    pub admin: AdminConfig,
+    pub yunopass: YunoPassSettings,
     #[serde(skip)]
     runtime_state: Option<Arc<RwLock<RuntimeState>>>,
 }
@@ -194,7 +208,7 @@ impl Default for AppConfig {
                 ],
             },
             storage: StorageSettings::default(),
-            admin: AdminConfig::default(),
+            yunopass: YunoPassSettings::default(),
             runtime_state: Some(Arc::new(RwLock::new(RuntimeState {
                 config_path: PathBuf::from("config.yaml"),
             }))),
@@ -208,7 +222,6 @@ impl Default for AppConfig {
 struct LegacyTomlConfig {
     server: LegacyServerConfig,
     paths: LegacyPathsConfig,
-    admin: AdminConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -274,7 +287,6 @@ impl AppConfig {
                     cfg.server.listen_addr = format!("{}:{}", legacy.server.host, legacy.server.port);
                     cfg.server.secure_cookies = legacy.server.secure_cookies;
                     cfg.server.database_path = legacy.paths.database;
-                    cfg.admin = legacy.admin;
                     cfg
                 })
             } else {
@@ -368,6 +380,21 @@ impl AppConfig {
             if !trimmed.is_empty() {
                 self.storage.r2_public_base_url = trimmed;
             }
+        }
+        if let Some(v) = non_empty_env("YUNOPASS_BASE_URL") {
+            self.yunopass.base_url = v.trim_end_matches('/').to_string();
+        }
+        if let Some(v) = non_empty_env("YUNOPASS_CLIENT_ID") {
+            self.yunopass.client_id = v;
+        }
+        if let Some(v) = non_empty_env("YUNOPASS_CLIENT_SECRET") {
+            self.yunopass.client_secret = v;
+        }
+        if let Some(v) = non_empty_env("YUNOPASS_POOL_ID") {
+            self.yunopass.pool_id = v;
+        }
+        if let Some(v) = non_empty_env("TURNSTILE_SITE_KEY") {
+            self.yunopass.turnstile_site_key = v;
         }
     }
 

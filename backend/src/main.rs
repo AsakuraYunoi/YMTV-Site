@@ -33,7 +33,6 @@ async fn main() -> anyhow::Result<()> {
     // 4. 初始化 SQLite WAL 数据库连接池与种子数据
     let pools = db::connect(db_path).await?;
     seed::ensure_seed(&pools.write).await?;
-    seed::sync_admin(&pools.write, &config.admin).await?;
 
     let admin_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM members WHERE role = 'super_admin' AND is_registered = 1 AND approval_status = 'approved'",
@@ -96,7 +95,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("database: {}", db_path.display());
     tracing::info!("userdata: {}", uploads_dir.display());
     if admin_count == 0 {
-        tracing::warn!("当前没有可用的超级管理员，请检查 config.yaml 的 admin 配置后重启");
+        tracing::warn!("当前没有可用的超级管理员，请通过 YunoPass 登录并在数据库中赋予 super_admin 角色");
     }
 
     axum::serve(listener, app)

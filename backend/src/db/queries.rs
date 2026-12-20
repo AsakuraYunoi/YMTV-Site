@@ -12,7 +12,7 @@ use crate::{
         MemberRow, NoteCommentDto, NoteDetailDto, NoteFullRow, NoteSummaryDto, NoteSummaryRow,
         NotesQuery, NotificationDto, NotificationRow, PaginatedNotesDto, ParticipantRow,
         PublicMemberProfileDto, RegistrationSettingsDto, StationGearDto, StationGearRow,
-        StorageCardDto, StorageCardRow,
+        StorageCardDto, StorageCardRow, YunoPassConfigDto,
     },
     seed,
 };
@@ -561,7 +561,8 @@ pub async fn load_public_member_profile(
 ) -> Result<Option<PublicMemberProfileDto>, ApiError> {
     let row: Option<MemberRow> = sqlx::query_as(
         "SELECT id, student_id, name, avatar_url, banner_url, cohort, direction, role,
-                is_registered, approval_status, bio, equipment_model_ids, created_at
+                is_registered, approval_status, bio, equipment_model_ids, created_at,
+                yunopass_id, yunopass_uid, email, email_verified
          FROM members
          WHERE id = ?",
     )
@@ -700,10 +701,12 @@ pub async fn load_forum_taxonomy(
 pub async fn load_bootstrap(
     pool: &SqlitePool,
     auth: Option<&AuthUser>,
+    yunopass: YunoPassConfigDto,
 ) -> Result<BootstrapDto, ApiError> {
     let member_rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT id, student_id, name, avatar_url, banner_url, cohort, direction, role,
-                is_registered, approval_status, bio, equipment_model_ids, created_at
+                is_registered, approval_status, bio, equipment_model_ids, created_at,
+                yunopass_id, yunopass_uid, email, email_verified
          FROM members
          ORDER BY created_at ASC",
     )
@@ -924,6 +927,7 @@ pub async fn load_bootstrap(
         bookmarked_note_ids,
         csrf_token: auth.map(|user| user.csrf_token.clone()),
         is_admin,
+        yunopass,
     })
 }
 
@@ -964,8 +968,12 @@ pub async fn collect_referenced_media_urls(pool: &SqlitePool) -> Result<HashSet<
         sqlx::query_as("SELECT variants_json FROM uploads WHERE variants_json IS NOT NULL")
             .fetch_all(pool)
             .await?;
+    #[derive(serde::Deserialize)]
+    struct LegacyVariantRef {
+        url: String,
+    }
     for (raw,) in variant_rows {
-        if let Ok(variants) = serde_json::from_str::<Vec<crate::transcode::MediaVariant>>(&raw) {
+        if let Ok(variants) = serde_json::from_str::<Vec<LegacyVariantRef>>(&raw) {
             for v in variants {
                 if v.url.starts_with("/media/") || v.url.starts_with("/api/media/") {
                     urls.insert(v.url);

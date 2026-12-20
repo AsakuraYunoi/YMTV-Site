@@ -29,6 +29,10 @@ export interface Member {
   bio: string
   equipmentModelIds: string[]
   createdAt: string
+  yunopassId?: string | null
+  yunopassUid?: number | null
+  email?: string | null
+  emailVerified?: boolean
 }
 
 export interface NoteComment {
@@ -232,6 +236,81 @@ export interface ForumBoardDef {
   description: string
 }
 
+export interface YunoPassConfig {
+  baseUrl: string
+  clientId: string
+  poolId: string
+  turnstileSiteKey: string
+}
+
+export interface YunoPassConnectedApp {
+  client_id: string
+  app_name: string
+  first_authorized_at: string
+  last_authorized_at: string
+}
+
+export interface YunoPassAdminUser {
+  id: string
+  uid: number
+  username: string
+  email: string
+  nickname: string
+  avatar_url?: string | null
+  banner_url?: string | null
+  user_pool_id: string
+  email_verified: boolean
+  has_password: boolean
+  created_at: string
+  updated_at: string
+  connected_apps: YunoPassConnectedApp[]
+}
+
+export interface YunoPassAdminUsersResponse {
+  users: YunoPassAdminUser[]
+  total: number
+  page: number
+  limit: number
+  pool_id?: string
+}
+
+export interface YunoPassAdminStatus {
+  configured: boolean
+  connected: boolean
+  baseUrl: string
+  clientId: string
+  poolId: string
+  userCount?: number
+  error?: string
+}
+
+export interface AdminMemberPatch {
+  name?: string
+  studentId?: string
+  cohort?: number
+  direction?: string
+  bio?: string
+}
+
+export interface AdminYunoPassCreateUserInput {
+  email: string
+  nickname: string
+  username?: string
+  password?: string
+  emailVerified?: boolean
+  avatarUrl?: string
+  bindMemberId?: string
+}
+
+export interface AdminYunoPassUserPatch {
+  email?: string
+  username?: string
+  nickname?: string
+  password?: string
+  emailVerified?: boolean
+  avatarUrl?: string
+}
+
 export interface BootstrapData {
   members: Member[]
   currentUserId: string | null
@@ -256,6 +335,7 @@ export interface BootstrapData {
   bookmarkedNoteIds: string[]
   csrfToken: string | null
   isAdmin: boolean
+  yunopass?: YunoPassConfig
 }
 
 export type AppState = BootstrapData

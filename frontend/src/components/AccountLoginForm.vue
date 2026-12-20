@@ -16,14 +16,12 @@ const props = withDefaults(
 
 const store = useAppStore()
 const router = useRouter()
-const studentId = ref('')
+const identifier = ref('')
 const password = ref('')
 const error = ref('')
 const submitting = ref(false)
 
-function onStudentIdInput(event: Event) {
-  const target = event.target as HTMLInputElement
-  studentId.value = target.value.replace(/\D/g, '').slice(0, 7)
+function onIdentifierInput() {
   if (error.value) error.value = ''
 }
 
@@ -33,8 +31,15 @@ function onPasswordInput() {
 
 async function handleSubmit() {
   error.value = ''
-  if (!/^\d{7}$/.test(studentId.value.trim())) {
-    error.value = '请输入 7 位数字学籍号。'
+  const trimmed = identifier.value.trim()
+  if (!trimmed) {
+    error.value = '请输入邮箱或 7 位数字学籍号。'
+    return
+  }
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+  const isStudentId = /^\d{7}$/.test(trimmed)
+  if (!isEmail && !isStudentId) {
+    error.value = '请输入有效的邮箱地址或 7 位数字学籍号。'
     return
   }
   if (!password.value) {
@@ -43,7 +48,7 @@ async function handleSubmit() {
   }
   submitting.value = true
   try {
-    await store.login(studentId.value.trim(), password.value)
+    await store.loginWithYunoPass(trimmed, password.value)
     if (props.adminOnly && !store.isAdmin) {
       await store.logout()
       error.value = '该账号没有运营管理后台权限。'
@@ -61,7 +66,7 @@ async function handleSubmit() {
 <template>
   <form @submit.prevent="handleSubmit">
     <label class="block">
-      <span class="mb-2 block text-xs font-medium text-ink">学籍号</span>
+      <span class="mb-2 block text-xs font-medium text-ink">邮箱或学籍号</span>
       <div class="relative">
         <FontAwesomeIcon
           icon="id-card"
@@ -69,14 +74,13 @@ async function handleSubmit() {
           aria-hidden="true"
         />
         <input
-          :value="studentId"
+          v-model="identifier"
           type="text"
-          inputmode="numeric"
-          placeholder="请输入 7 位学籍号"
+          placeholder="请输入邮箱或 7 位学籍号"
           autocomplete="username"
-          aria-label="学籍号"
-          class="field-input pl-9 tracking-[0.16em]"
-          @input="onStudentIdInput"
+          aria-label="邮箱或学籍号"
+          class="field-input pl-9"
+          @input="onIdentifierInput"
         />
       </div>
     </label>

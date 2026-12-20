@@ -117,7 +117,12 @@ impl R2Storage {
     /// 校验并提取合法的 Object Key（禁止路径穿越）
     pub fn sanitize_object_key(raw: &str) -> Result<String, ApiError> {
         let key = raw.trim().trim_start_matches('/');
-        if key.is_empty() || key.len() > 512 || key.contains("..") || key.contains('\\') {
+        if key.is_empty()
+            || key.len() > 512
+            || key.contains("..")
+            || key.contains('\\')
+            || key.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
             return Err(ApiError::BadRequest("非法的对象存储键".into()));
         }
         let allowed_prefix = key.starts_with("userData/")

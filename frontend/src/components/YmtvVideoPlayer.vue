@@ -9,7 +9,7 @@ const props = withDefaults(
     title?: string
     /** 默认懒挂载 <video>，点击播放前 0 解码内存与 0 带宽占用 */
     lazy?: boolean
-    /** 服务端转码生成的多码流 WebM 变体列表 */
+    /** 可选的多清晰度视频变体列表（兼容历史数据） */
     variants?: MediaVariant[]
     /** 原始视频下载/播放地址 */
     originalUrl?: string

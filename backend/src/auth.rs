@@ -147,12 +147,23 @@ pub async fn require_admin(
     Ok(user)
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 pub fn require_csrf(headers: &HeaderMap, user: &AuthUser) -> Result<(), ApiError> {
     let token = headers
         .get("x-csrf-token")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    if token.is_empty() || token != user.csrf_token {
+    if token.is_empty() || !constant_time_eq(token.as_bytes(), user.csrf_token.as_bytes()) {
         return Err(ApiError::Forbidden);
     }
     Ok(())
@@ -223,23 +234,38 @@ pub fn clear_cookie_headers() -> HeaderMap {
     headers
 }
 
+const LOGIN_LIMIT_WINDOW: Duration = Duration::from_secs(600);
+const LOGIN_MAX_FAILURES: u32 = 5;
+const LOGIN_MAX_TRACKED_KEYS: usize = 10_000;
+
 pub fn login_is_limited(state: &AppState, key: &str) -> bool {
-    let attempts = state.login_attempts.lock().unwrap();
+    let mut attempts = state.login_attempts.lock().unwrap_or_else(|p| p.into_inner());
     match attempts.get(key) {
         Some(attempt) => {
-            attempt.failures >= 5 && attempt.first_failure.elapsed() < Duration::from_secs(600)
+            if attempt.first_failure.elapsed() >= LOGIN_LIMIT_WINDOW {
+                attempts.remove(key);
+                false
+            } else {
+                attempt.failures >= LOGIN_MAX_FAILURES
+            }
         }
         None => false,
     }
 }
 
 pub fn record_login_failure(state: &AppState, key: &str) {
-    let mut attempts = state.login_attempts.lock().unwrap();
+    let mut attempts = state.login_attempts.lock().unwrap_or_else(|p| p.into_inner());
+    if attempts.len() >= LOGIN_MAX_TRACKED_KEYS {
+        attempts.retain(|_, v| v.first_failure.elapsed() < LOGIN_LIMIT_WINDOW);
+        if attempts.len() >= LOGIN_MAX_TRACKED_KEYS {
+            return;
+        }
+    }
     let entry = attempts.entry(key.to_string()).or_insert(crate::state::LoginAttempt {
         failures: 0,
         first_failure: Instant::now(),
     });
-    if entry.first_failure.elapsed() >= Duration::from_secs(600) {
+    if entry.first_failure.elapsed() >= LOGIN_LIMIT_WINDOW {
         entry.failures = 0;
         entry.first_failure = Instant::now();
     }
@@ -247,5 +273,9 @@ pub fn record_login_failure(state: &AppState, key: &str) {
 }
 
 pub fn clear_login_failures(state: &AppState, key: &str) {
-    state.login_attempts.lock().unwrap().remove(key);
+    state
+        .login_attempts
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(key);
 }

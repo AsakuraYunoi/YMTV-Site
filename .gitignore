@@ -6,6 +6,7 @@ release-docker/
 .venv/
 **/__pycache__/
 .DS_Store
+YMTV-Site/
 
 # 运行时数据与数据库
 data/

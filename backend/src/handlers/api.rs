@@ -27,7 +27,6 @@ use crate::{
     seed,
     state::AppState,
     storage::R2Storage,
-    transcode::{self, MediaVariant},
 };
 
 pub fn router() -> Router<AppState> {
@@ -36,6 +35,8 @@ pub fn router() -> Router<AppState> {
         .route("/bootstrap", get(bootstrap))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
+        .route("/auth/yunopass/exchange", post(yunopass_exchange))
+        .route("/auth/yunopass/sync-email", post(yunopass_sync_email))
         .route("/auth/logout", post(logout))
         .route("/profile", patch(update_profile))
         .route("/profile/password", post(change_password))
@@ -90,7 +91,21 @@ pub fn router() -> Router<AppState> {
             "/admin/members/{id}/reset-password",
             post(reset_member_password),
         )
-        .route("/admin/members/{id}", delete(delete_member))
+        .route(
+            "/admin/members/{id}",
+            patch(update_member_profile_admin).delete(delete_member),
+        )
+        .route("/admin/yunopass/status", get(admin_yunopass_status))
+        .route(
+            "/admin/yunopass/users",
+            get(admin_yunopass_list_users).post(admin_yunopass_create_user),
+        )
+        .route(
+            "/admin/yunopass/users/{id}",
+            get(admin_yunopass_get_user)
+                .patch(admin_yunopass_update_user)
+                .delete(admin_yunopass_delete_user),
+        )
         .route(
             "/admin/roles/{role}/permissions",
             put(update_role_permissions),
@@ -118,12 +133,727 @@ async fn health() -> Json<Value> {
     Json(json!({ "ok": true }))
 }
 
+fn yunopass_config_dto(state: &AppState) -> YunoPassConfigDto {
+    let cfg = &state.config.yunopass;
+    YunoPassConfigDto {
+        base_url: cfg.base_url.trim_end_matches('/').to_string(),
+        client_id: cfg.client_id.clone(),
+        pool_id: cfg.pool_id.clone(),
+        turnstile_site_key: cfg.turnstile_site_key.clone(),
+    }
+}
+
 async fn bootstrap(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<BootstrapDto>> {
     let auth = current_auth(&state.read_pool, &headers).await?;
-    Ok(Json(load_bootstrap(&state.read_pool, auth.as_ref()).await?))
+    Ok(Json(
+        load_bootstrap(&state.read_pool, auth.as_ref(), yunopass_config_dto(&state)).await?,
+    ))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct YunoPassApiEnvelope<T> {
+    code: i64,
+    #[serde(default)]
+    message: String,
+    data: Option<T>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct YunoPassProfile {
+    id: String,
+    uid: i64,
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    email_verified: bool,
+    #[serde(default)]
+    nickname: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
+    #[serde(default)]
+    banner_url: Option<String>,
+    #[serde(default)]
+    user_pool_id: Option<String>,
+}
+
+fn shared_http_client() -> ApiResult<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let built = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| ApiError::Internal(format!("初始化 HTTP 客户端失败：{e}")))?;
+    Ok(CLIENT.get_or_init(|| built))
+}
+
+async fn fetch_yunopass_profile(state: &AppState, token: &str) -> ApiResult<YunoPassProfile> {
+    let token = token.trim();
+    if token.is_empty() {
+        return Err(ApiError::UnauthorizedMessage("缺少 YunoPass 令牌。".into()));
+    }
+    let url = format!(
+        "{}/api/user/profile",
+        state.config.yunopass.base_url.trim_end_matches('/')
+    );
+    let client = shared_http_client()?;
+
+    let resp = client
+        .get(&url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("无法连接 YunoPass 校验身份：{e}")))?;
+
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(ApiError::UnauthorizedMessage("YunoPass 登录态已过期，请重新登录。".into()));
+    }
+    if !resp.status().is_success() {
+        return Err(ApiError::BadRequest(format!(
+            "YunoPass 身份校验失败（HTTP {}）。",
+            resp.status().as_u16()
+        )));
+    }
+
+    let envelope: YunoPassApiEnvelope<YunoPassProfile> = resp
+        .json()
+        .await
+        .map_err(|e| ApiError::Internal(format!("解析 YunoPass 响应失败：{e}")))?;
+
+    if envelope.code != 0 && envelope.code != 200 {
+        return Err(ApiError::UnauthorizedMessage(if envelope.message.is_empty() {
+            "YunoPass 令牌无效。".into()
+        } else {
+            envelope.message
+        }));
+    }
+
+    let profile = envelope
+        .data
+        .ok_or_else(|| ApiError::UnauthorizedMessage("YunoPass 未返回用户信息。".into()))?;
+
+    let expected_pool = state.config.yunopass.pool_id.trim();
+    if !expected_pool.is_empty() {
+        match profile.user_pool_id.as_deref().map(str::trim) {
+            Some(actual_pool) if actual_pool.eq_ignore_ascii_case(expected_pool) => {}
+            _ => return Err(ApiError::Forbidden),
+        }
+    }
+
+    Ok(profile)
+}
+
+async fn yunopass_exchange(
+    State(state): State<AppState>,
+    Json(input): Json<YunoPassExchangeInput>,
+) -> ApiResult<Response> {
+    let profile = fetch_yunopass_profile(&state, &input.token).await?;
+    let email_verified_int = i64::from(profile.email_verified);
+    let clean_email = profile
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    // 1. 优先按 yunopass_id 查找已绑定账号；其次按纯数字学籍号（username）匹配旧账号
+    let existing: Option<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, approval_status, yunopass_id FROM members WHERE yunopass_id = ? LIMIT 1",
+    )
+    .bind(&profile.id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let existing = if existing.is_some() {
+        existing
+    } else if let Some(username) = profile.username.as_deref().map(str::trim) {
+        if username.len() == 7 && username.chars().all(|c| c.is_ascii_digit()) {
+            sqlx::query_as(
+                "SELECT id, approval_status, yunopass_id FROM members WHERE student_id = ? LIMIT 1",
+            )
+            .bind(username)
+            .fetch_optional(&state.pool)
+            .await?
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some((member_id, approval_status, existing_yunopass_id)) = existing {
+        if let Some(bound_id) = existing_yunopass_id.as_deref() {
+            if bound_id != profile.id {
+                return Err(ApiError::Conflict("该学籍号已绑定其他 YunoPass 账号。".into()));
+            }
+        }
+        if approval_status == "pending" {
+            return Err(ApiError::Forbidden);
+        }
+        if approval_status == "rejected" {
+            return Err(ApiError::UnauthorizedMessage(
+                "该注册申请未通过审核，请联系管理员。".into(),
+            ));
+        }
+
+        sqlx::query(
+            "UPDATE members
+             SET yunopass_id = ?,
+                 yunopass_uid = ?,
+                 email = COALESCE(?, email),
+                 email_verified = ?,
+                 avatar_url = COALESCE(?, avatar_url),
+                 banner_url = COALESCE(?, banner_url)
+             WHERE id = ?",
+        )
+        .bind(&profile.id)
+        .bind(profile.uid)
+        .bind(&clean_email)
+        .bind(email_verified_int)
+        .bind(&profile.avatar_url)
+        .bind(&profile.banner_url)
+        .bind(&member_id)
+        .execute(&state.pool)
+        .await?;
+
+        let (session_token, _csrf) = create_session(&state.pool, &member_id).await?;
+        let needs_email_bind = !profile.email_verified
+            || clean_email
+                .as_deref()
+                .map(|e| e.to_ascii_lowercase().starts_with("null+") && e.to_ascii_lowercase().ends_with("@test.com"))
+                .unwrap_or(true);
+        return Ok(response_with_cookies(
+            json!({
+                "ok": true,
+                "pendingApproval": false,
+                "needsEmailBind": needs_email_bind
+            }),
+            session_cookie_headers(&session_token, state.secure_cookies),
+        ));
+    }
+
+    // 2. 新用户首次通过 YunoPass 注册/登录：需要提供 7 位学籍号、姓名、届数、岗位
+    let student_id = input
+        .student_id
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    let name = input
+        .name
+        .as_deref()
+        .or(profile.nickname.as_deref())
+        .map(str::trim)
+        .unwrap_or("");
+    let cohort = input.cohort;
+    let position = input.position.as_deref().map(str::trim).unwrap_or("");
+
+    if student_id.len() != 7 || !student_id.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err(ApiError::BadRequest("请填写 7 位数字学籍号。".into()));
+    }
+    if name.is_empty() || name.chars().count() > 20 {
+        return Err(ApiError::BadRequest("姓名长度应为 1 至 20 个字符。".into()));
+    }
+    let cohort = cohort.ok_or_else(|| ApiError::BadRequest("请选择届数。".into()))?;
+    if !(2001..=2101).contains(&cohort) {
+        return Err(ApiError::BadRequest("届数不在允许范围内。".into()));
+    }
+    if !valid_position(position) {
+        return Err(ApiError::BadRequest("岗位不在允许范围内。".into()));
+    }
+
+    let reg_settings = load_registration_settings(&state.pool, true).await?;
+    if reg_settings.mode == "invite" {
+        let expected = reg_settings.invite_code.unwrap_or_default();
+        let provided = input.invite_code.as_deref().unwrap_or("").trim();
+        if expected.is_empty() || provided != expected {
+            return Err(ApiError::BadRequest("入台邀请码不正确，请向台长或指导老师获取。".into()));
+        }
+    }
+    let approval_status = if reg_settings.mode == "approval" {
+        "pending"
+    } else {
+        "approved"
+    };
+
+    let sid_taken: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM members WHERE student_id = ?")
+            .bind(student_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if sid_taken.is_some() {
+        return Err(ApiError::Conflict("该学籍号已注册，请直接登录。".into()));
+    }
+
+    let member_id = Uuid::new_v4().to_string();
+    let created_at = now_iso();
+    sqlx::query(
+        "INSERT INTO members
+         (id, student_id, name, password_hash, avatar_url, banner_url, cohort, direction, role, is_registered, approval_status, bio, equipment_model_ids, created_at, yunopass_id, yunopass_uid, email, email_verified)
+         VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'member', 1, ?, ?, '[]', ?, ?, ?, ?, ?)",
+    )
+    .bind(&member_id)
+    .bind(student_id)
+    .bind(name)
+    .bind(&profile.avatar_url)
+    .bind(&profile.banner_url)
+    .bind(cohort)
+    .bind(position)
+    .bind(approval_status)
+    .bind("刚刚加入育明电视台，期待和大家一起记录校园。")
+    .bind(&created_at)
+    .bind(&profile.id)
+    .bind(profile.uid)
+    .bind(&clean_email)
+    .bind(email_verified_int)
+    .execute(&state.pool)
+    .await
+    .map_err(|error| {
+        if error.to_string().contains("UNIQUE") {
+            ApiError::Conflict("该学籍号或 YunoPass 账号已绑定。".into())
+        } else {
+            ApiError::from(error)
+        }
+    })?;
+
+    if approval_status == "pending" {
+        return Ok(Json(json!({
+            "ok": true,
+            "pendingApproval": true,
+            "needsEmailBind": false
+        }))
+        .into_response());
+    }
+
+    let (session_token, _csrf) = create_session(&state.pool, &member_id).await?;
+    Ok(response_with_cookies(
+        json!({
+            "ok": true,
+            "pendingApproval": false,
+            "needsEmailBind": !profile.email_verified
+        }),
+        session_cookie_headers(&session_token, state.secure_cookies),
+    ))
+}
+
+async fn yunopass_sync_email(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<YunoPassSyncEmailInput>,
+) -> ApiResult<Json<Value>> {
+    let user = require_auth(&state.pool, &headers).await?;
+    require_csrf(&headers, &user)?;
+    let profile = fetch_yunopass_profile(&state, &input.token).await?;
+
+    let bound: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT yunopass_id FROM members WHERE id = ?")
+            .bind(&user.member_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((Some(bound_id),)) = bound else {
+        return Err(ApiError::BadRequest("当前账号尚未绑定 YunoPass。".into()));
+    };
+    if bound_id != profile.id {
+        return Err(ApiError::Forbidden);
+    }
+
+    let clean_email = profile
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let email_verified_int = i64::from(profile.email_verified);
+
+    sqlx::query(
+        "UPDATE members SET email = COALESCE(?, email), email_verified = ? WHERE id = ?",
+    )
+    .bind(&clean_email)
+    .bind(email_verified_int)
+    .bind(&user.member_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "email": clean_email,
+        "emailVerified": profile.email_verified
+    })))
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b => {
+                out.push('%');
+                out.push_str(&format!("{b:02X}"));
+            }
+        }
+    }
+    out
+}
+
+fn require_yunopass_pool_admin(state: &AppState) -> ApiResult<(String, String, String)> {
+    let base_url = state.config.yunopass.base_url.trim().trim_end_matches('/').to_string();
+    let client_id = state.config.yunopass.client_id.trim().to_string();
+    let client_secret = state.config.yunopass.client_secret.trim().to_string();
+    if base_url.is_empty() || client_id.is_empty() || client_secret.is_empty() {
+        return Err(ApiError::BadRequest(
+            "尚未配置 YunoPass 管理密钥（yunopass.client_secret / YUNOPASS_CLIENT_SECRET），请在 ymtv 后端配置并确保 YunoPass 中该客户端已开启 allow_user_admin。".into(),
+        ));
+    }
+    Ok((base_url, client_id, client_secret))
+}
+
+async fn yunopass_pool_admin_request(
+    state: &AppState,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<Value>,
+) -> ApiResult<Value> {
+    let (base_url, client_id, client_secret) = require_yunopass_pool_admin(state)?;
+    let url = format!("{base_url}{path}");
+    let client = shared_http_client()?;
+    let mut req = client
+        .request(method, &url)
+        .header("X-Client-Id", &client_id)
+        .bearer_auth(&client_secret);
+    if let Some(payload) = body {
+        req = req.json(&payload);
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| ApiError::BadRequest(format!("无法连接 YunoPass 管理接口：{e}")))?;
+
+    let status = resp.status();
+    let envelope: Option<YunoPassApiEnvelope<Value>> = resp.json().await.ok();
+
+    if !status.is_success() {
+        let msg = envelope
+            .as_ref()
+            .map(|e| e.message.clone())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| format!("YunoPass 管理接口请求失败（HTTP {}）。", status.as_u16()));
+        return Err(match status {
+            reqwest::StatusCode::UNAUTHORIZED => ApiError::UnauthorizedMessage(msg),
+            reqwest::StatusCode::FORBIDDEN => ApiError::BadRequest(msg),
+            reqwest::StatusCode::NOT_FOUND => ApiError::NotFound(msg),
+            reqwest::StatusCode::CONFLICT => ApiError::Conflict(msg),
+            _ => ApiError::BadRequest(msg),
+        });
+    }
+
+    let envelope = envelope
+        .ok_or_else(|| ApiError::Internal("解析 YunoPass 管理接口响应失败。".into()))?;
+    if envelope.code != 0 && envelope.code != 200 {
+        return Err(ApiError::BadRequest(if envelope.message.is_empty() {
+            "YunoPass 管理接口返回错误。".into()
+        } else {
+            envelope.message
+        }));
+    }
+
+    Ok(envelope.data.unwrap_or(Value::Null))
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AdminYunoPassUsersQuery {
+    search: Option<String>,
+    page: Option<i64>,
+    limit: Option<i64>,
+}
+
+async fn admin_yunopass_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let _user = require_permission(&state.pool, &headers, "member.manage").await?;
+    let configured = !state.config.yunopass.client_secret.trim().is_empty();
+    if !configured {
+        return Ok(Json(json!({
+            "configured": false,
+            "connected": false,
+            "baseUrl": state.config.yunopass.base_url,
+            "clientId": state.config.yunopass.client_id,
+            "poolId": state.config.yunopass.pool_id,
+            "error": "未配置 yunopass.client_secret / YUNOPASS_CLIENT_SECRET"
+        })));
+    }
+
+    match yunopass_pool_admin_request(&state, reqwest::Method::GET, "/api/pool-admin/status", None).await {
+        Ok(data) => Ok(Json(json!({
+            "configured": true,
+            "connected": true,
+            "baseUrl": state.config.yunopass.base_url,
+            "clientId": state.config.yunopass.client_id,
+            "poolId": data.get("pool_id").and_then(|v| v.as_str()).unwrap_or(&state.config.yunopass.pool_id),
+            "userCount": data.get("user_count").and_then(|v| v.as_i64()).unwrap_or(0)
+        }))),
+        Err(err) => Ok(Json(json!({
+            "configured": true,
+            "connected": false,
+            "baseUrl": state.config.yunopass.base_url,
+            "clientId": state.config.yunopass.client_id,
+            "poolId": state.config.yunopass.pool_id,
+            "error": err.to_string()
+        }))),
+    }
+}
+
+async fn admin_yunopass_list_users(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<AdminYunoPassUsersQuery>,
+) -> ApiResult<Json<Value>> {
+    let _user = require_permission(&state.pool, &headers, "member.manage").await?;
+    let mut params: Vec<String> = Vec::new();
+    let page = query.page.unwrap_or(1).max(1);
+    let limit = query.limit.unwrap_or(100).clamp(1, 200);
+    params.push(format!("page={page}"));
+    params.push(format!("limit={limit}"));
+    if let Some(search) = query.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(format!("search={}", percent_encode(search)));
+    }
+    let path = format!("/api/pool-admin/users?{}", params.join("&"));
+    let data = yunopass_pool_admin_request(&state, reqwest::Method::GET, &path, None).await?;
+    Ok(Json(data))
+}
+
+async fn admin_yunopass_get_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(yunopass_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let _user = require_permission(&state.pool, &headers, "member.manage").await?;
+    let path = format!("/api/pool-admin/users/{}", percent_encode(yunopass_id.trim()));
+    let data = yunopass_pool_admin_request(&state, reqwest::Method::GET, &path, None).await?;
+    Ok(Json(data))
+}
+
+async fn admin_yunopass_create_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<AdminYunoPassCreateUserInput>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &headers, "member.manage").await?;
+    require_csrf(&headers, &user)?;
+
+    let mut payload = json!({
+        "email": input.email.trim(),
+        "nickname": input.nickname.trim(),
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(u) = input.username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("username".into(), json!(u));
+        }
+        if let Some(p) = input.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("password".into(), json!(p));
+        }
+        if let Some(v) = input.email_verified {
+            obj.insert("email_verified".into(), json!(v));
+        }
+        if let Some(a) = input.avatar_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("avatar_url".into(), json!(a));
+        }
+    }
+
+    let created = yunopass_pool_admin_request(
+        &state,
+        reqwest::Method::POST,
+        "/api/pool-admin/users",
+        Some(payload),
+    )
+    .await?;
+
+    if let Some(member_id) = input.bind_member_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let yp_id = created.get("id").and_then(|v| v.as_str());
+        let yp_uid = created.get("uid").and_then(|v| v.as_i64());
+        let yp_email = created.get("email").and_then(|v| v.as_str());
+        let yp_verified = created.get("email_verified").and_then(|v| v.as_bool()).unwrap_or(false);
+        if let Some(yp_id) = yp_id {
+            sqlx::query(
+                "UPDATE members
+                 SET yunopass_id = ?, yunopass_uid = ?, email = COALESCE(?, email), email_verified = ?
+                 WHERE id = ?",
+            )
+            .bind(yp_id)
+            .bind(yp_uid)
+            .bind(yp_email)
+            .bind(i64::from(yp_verified))
+            .bind(member_id)
+            .execute(&state.pool)
+            .await?;
+        }
+    }
+
+    Ok(Json(created))
+}
+
+async fn admin_yunopass_update_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(yunopass_id): AxumPath<String>,
+    Json(input): Json<AdminYunoPassUserPatch>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &headers, "member.manage").await?;
+    require_csrf(&headers, &user)?;
+
+    let mut payload = serde_json::Map::new();
+    if let Some(e) = input.email.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert("email".into(), json!(e));
+    }
+    if let Some(u) = input.username.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert("username".into(), json!(u));
+    }
+    if let Some(n) = input.nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert("nickname".into(), json!(n));
+    }
+    if let Some(p) = input.password.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert("password".into(), json!(p));
+    }
+    if let Some(v) = input.email_verified {
+        payload.insert("email_verified".into(), json!(v));
+    }
+    if let Some(a) = input.avatar_url.as_deref().map(str::trim) {
+        payload.insert("avatar_url".into(), json!(a));
+    }
+
+    let path = format!("/api/pool-admin/users/{}", percent_encode(yunopass_id.trim()));
+    let updated = yunopass_pool_admin_request(
+        &state,
+        reqwest::Method::PUT,
+        &path,
+        Some(Value::Object(payload)),
+    )
+    .await?;
+
+    // 同步 YunoPass 的邮箱 / 验证状态 / 头像到本地绑定的成员记录
+    let yp_email = updated.get("email").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let yp_verified = updated.get("email_verified").and_then(|v| v.as_bool()).unwrap_or(false);
+    let yp_uid = updated.get("uid").and_then(|v| v.as_i64());
+    sqlx::query(
+        "UPDATE members
+         SET yunopass_uid = COALESCE(?, yunopass_uid),
+             email = COALESCE(?, email),
+             email_verified = ?
+         WHERE yunopass_id = ?",
+    )
+    .bind(yp_uid)
+    .bind(yp_email)
+    .bind(i64::from(yp_verified))
+    .bind(yunopass_id.trim())
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(updated))
+}
+
+async fn admin_yunopass_delete_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(yunopass_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &headers, "member.manage").await?;
+    require_csrf(&headers, &user)?;
+
+    let path = format!("/api/pool-admin/users/{}", percent_encode(yunopass_id.trim()));
+    yunopass_pool_admin_request(&state, reqwest::Method::DELETE, &path, None).await?;
+
+    // 仅解绑本地成员，保留 YMTV 作品、活动等历史记录
+    sqlx::query(
+        "UPDATE members
+         SET yunopass_id = NULL, yunopass_uid = NULL, email_verified = 0
+         WHERE yunopass_id = ?",
+    )
+    .bind(yunopass_id.trim())
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn update_member_profile_admin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(member_id): AxumPath<String>,
+    Json(input): Json<AdminMemberPatch>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &headers, "member.manage").await?;
+    require_csrf(&headers, &user)?;
+
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM members WHERE id = ?")
+        .bind(&member_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(ApiError::NotFound("成员不存在。".into()));
+    }
+
+    if let Some(name) = input.name.as_deref().map(str::trim) {
+        if name.is_empty() || name.chars().count() > 20 {
+            return Err(ApiError::BadRequest("姓名长度应为 1 至 20 个字符。".into()));
+        }
+    }
+    if let Some(sid) = input.student_id.as_deref().map(str::trim) {
+        if sid.len() != 7 || !sid.chars().all(|c| c.is_ascii_digit()) {
+            return Err(ApiError::BadRequest("学籍号必须为 7 位数字。".into()));
+        }
+        let taken: Option<(String,)> =
+            sqlx::query_as("SELECT id FROM members WHERE student_id = ? AND id != ?")
+                .bind(sid)
+                .bind(&member_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if taken.is_some() {
+            return Err(ApiError::Conflict("该学籍号已被其他成员使用。".into()));
+        }
+    }
+    if let Some(cohort) = input.cohort {
+        if !(2001..=2101).contains(&cohort) {
+            return Err(ApiError::BadRequest("届数不在允许范围内。".into()));
+        }
+    }
+    if let Some(direction) = input.direction.as_deref().map(str::trim) {
+        if !direction.is_empty() && !valid_position(direction) {
+            return Err(ApiError::BadRequest("岗位不在允许范围内。".into()));
+        }
+    }
+    if let Some(bio) = input.bio.as_deref() {
+        if bio.chars().count() > 200 {
+            return Err(ApiError::BadRequest("个人简介不能超过 200 字。".into()));
+        }
+    }
+
+    sqlx::query(
+        "UPDATE members
+         SET name = COALESCE(?, name),
+             student_id = COALESCE(?, student_id),
+             cohort = COALESCE(?, cohort),
+             direction = COALESCE(?, direction),
+             bio = COALESCE(?, bio)
+         WHERE id = ?",
+    )
+    .bind(input.name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(input.student_id.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(input.cohort)
+    .bind(input.direction.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(input.bio.as_deref().map(str::trim))
+    .bind(&member_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(json!({ "ok": true })))
 }
 
 fn response_with_cookies(payload: Value, cookie_headers: HeaderMap) -> Response {
@@ -573,13 +1303,15 @@ async fn update_profile(
         }
     }
     if let Some(avatar) = &input.avatar {
-        if avatar.len() > 800 {
-            return Err(ApiError::BadRequest("头像地址过长。".into()));
+        let trimmed = avatar.trim();
+        if !trimmed.is_empty() && (trimmed.len() > 800 || !is_allowed_media_url(&state, trimmed)) {
+            return Err(ApiError::BadRequest("头像地址无效。".into()));
         }
     }
     if let Some(banner) = &input.banner {
-        if banner.len() > 800 {
-            return Err(ApiError::BadRequest("头图地址过长。".into()));
+        let trimmed = banner.trim();
+        if !trimmed.is_empty() && (trimmed.len() > 800 || !is_allowed_media_url(&state, trimmed)) {
+            return Err(ApiError::BadRequest("头图地址无效。".into()));
         }
     }
     let old_media: Option<(Option<String>, Option<String>)> =
@@ -2343,6 +3075,15 @@ async fn update_carousel(
         return Err(ApiError::NotFound("轮播图不存在。".into()));
     };
     let next_image = input.image.clone().unwrap_or_else(|| old_image.clone());
+    let next_link = input.link.unwrap_or(link);
+    let trimmed_link = next_link.trim();
+    if !trimmed_link.is_empty()
+        && !trimmed_link.starts_with('/')
+        && !trimmed_link.starts_with("https://")
+        && !trimmed_link.starts_with("http://")
+    {
+        return Err(ApiError::BadRequest("轮播图跳转链接必须为站内路径或 http(s) 地址。".into()));
+    }
     sqlx::query(
         "UPDATE carousel_slides
          SET title = ?, summary = ?, image_url = ?, link = ?, online = ?, \"order\" = ?
@@ -2351,7 +3092,7 @@ async fn update_carousel(
     .bind(input.title.unwrap_or(title))
     .bind(input.summary.unwrap_or(summary))
     .bind(&next_image)
-    .bind(input.link.unwrap_or(link))
+    .bind(trimmed_link)
     .bind(
         input
             .online
@@ -2992,6 +3733,11 @@ async fn presign_upload(
     } else {
         input.kind.trim()
     };
+    if matches!(kind, "carousel" | "site-resource" | "SiteResource") {
+        if !has_permission(&state.pool, &user, "carousel.manage").await? {
+            return Err(ApiError::Forbidden);
+        }
+    }
     let key = R2Storage::build_object_key(kind, &user.member_id, extension);
     let upload_url = state.r2.presign_put(&key, &content_type).await?;
     let media_url = state.r2.canonical_media_url(&key);
@@ -3015,6 +3761,15 @@ async fn confirm_upload(
     require_csrf(&headers, &user)?;
 
     let key = R2Storage::sanitize_object_key(&input.key)?;
+    let expected_user_prefix = format!("userData/{}/", user.member_id);
+    let is_site_resource = key.starts_with("SiteResource/");
+    if is_site_resource {
+        if !has_permission(&state.pool, &user, "carousel.manage").await? {
+            return Err(ApiError::Forbidden);
+        }
+    } else if !key.starts_with(&expected_user_prefix) {
+        return Err(ApiError::Forbidden);
+    }
     let content_type = input
         .content_type
         .split(';')
@@ -3047,7 +3802,7 @@ async fn confirm_upload(
         original_media_url = Some(media_url.clone());
     }
 
-    let transcode_status = if is_video { "pending" } else { "none" };
+    let transcode_status = "none";
     let filename = if input.filename.trim().is_empty() {
         key.rsplit('/').next().unwrap_or("upload").to_string()
     } else {
@@ -3069,18 +3824,6 @@ async fn confirm_upload(
     .bind(now_iso())
     .execute(&state.pool)
     .await?;
-
-    if is_video {
-        let ext = extension_for_mime(&content_type).unwrap_or("mp4").to_string();
-        transcode::spawn_video_transcode_job(
-            state.clone(),
-            user.member_id.clone(),
-            media_url.clone(),
-            Some(key.clone()),
-            None,
-            ext,
-        );
-    }
 
     Ok(Json(json!({
         "url": media_url,
@@ -3132,26 +3875,24 @@ async fn get_media_info(
     .bind(url)
     .fetch_optional(&state.read_pool)
     .await?;
-    let (original_url, transcode_status, transcode_error, variants) = match row {
-        Some((orig, status, err, variants_raw)) => {
-            let parsed: Vec<MediaVariant> = variants_raw
+    let (original_url, variants) = match row {
+        Some((orig, _status, _err, variants_raw)) => {
+            let parsed: Vec<Value> = variants_raw
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .unwrap_or_default();
             (
                 orig.filter(|s| !s.trim().is_empty()),
-                status,
-                err.filter(|s| !s.trim().is_empty()),
                 parsed,
             )
         }
-        None => (None, "none".to_string(), None, Vec::new()),
+        None => (None, Vec::new()),
     };
     Ok(Json(json!({
         "url": url,
         "originalUrl": original_url,
-        "transcodeStatus": transcode_status,
-        "transcodeError": transcode_error,
+        "transcodeStatus": "none",
+        "transcodeError": Value::Null,
         "variants": variants
     })))
 }
@@ -3254,51 +3995,43 @@ async fn upload_file(
         }
     }
 
+    if matches!(kind.as_str(), "carousel" | "site-resource" | "SiteResource") {
+        if !has_permission(&state.pool, &user, "carousel.manage").await? {
+            return Err(ApiError::Forbidden);
+        }
+    }
+
     if let Some(url) = &original_url {
         if !is_allowed_media_url(&state, url) || url.len() > 800 {
             return Err(ApiError::BadRequest("原图地址无效。".into()));
         }
     }
 
-    let Some((original_name, mut content_type, mut bytes)) = uploaded else {
+    let Some((original_name, content_type, bytes)) = uploaded else {
         return Err(ApiError::BadRequest("没有收到上传文件。".into()));
     };
-    let mut extension = extension_for_mime(&content_type).unwrap_or("bin");
-
-    // 浏览器不支持 WebP 回退到后端时，服务端尝试转为 WebP（原图专用通道跳过）
-    if kind != "originals" && matches!(content_type.as_str(), "image/jpeg" | "image/png") {
-        if let Some(webp_bytes) = transcode::transcode_image_to_webp(&bytes, extension).await {
-            bytes = webp_bytes;
-            content_type = "image/webp".to_string();
-            extension = "webp";
-        }
-    }
+    let extension = extension_for_mime(&content_type).unwrap_or("bin");
 
     let size = bytes.len() as i64;
     let is_video = content_type.starts_with("video/");
-    let mut r2_key_for_transcode: Option<String> = None;
-    let mut local_path_for_transcode: Option<std::path::PathBuf> = None;
 
     let media_url = if state.r2.is_configured() {
         let key = R2Storage::build_object_key(&kind, &user.member_id, extension);
         state.r2.put_bytes(&key, &content_type, bytes).await?;
-        let url = state.r2.canonical_media_url(&key);
-        r2_key_for_transcode = Some(key);
-        url
+        state.r2.canonical_media_url(&key)
     } else {
         let member_dir = state.uploads_dir.join(&user.member_id);
         tokio::fs::create_dir_all(&member_dir).await?;
         let filename = format!("{}.{}", Uuid::new_v4(), extension);
         let path = member_dir.join(&filename);
         tokio::fs::write(&path, &bytes).await?;
-        local_path_for_transcode = Some(path);
         format!("/media/{}/{}", user.member_id, filename)
     };
 
     if is_video && original_url.is_none() {
         original_url = Some(media_url.clone());
     }
-    let transcode_status = if is_video { "pending" } else { "none" };
+    let transcode_status = "none";
 
     sqlx::query(
         "INSERT INTO uploads (id, member_id, filename, mime, size, media_url, original_media_url, transcode_status, created_at)
@@ -3315,17 +4048,6 @@ async fn upload_file(
     .bind(now_iso())
     .execute(&state.pool)
     .await?;
-
-    if is_video {
-        transcode::spawn_video_transcode_job(
-            state.clone(),
-            user.member_id.clone(),
-            media_url.clone(),
-            r2_key_for_transcode,
-            local_path_for_transcode,
-            extension.to_string(),
-        );
-    }
 
     Ok(Json(json!({
         "url": media_url,

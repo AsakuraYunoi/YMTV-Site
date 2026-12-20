@@ -22,7 +22,7 @@ COPY backend/tests/ ./backend/tests/
 RUN cargo build --release --bin ymtv-server
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata curl ffmpeg libwebp-tools
+RUN apk add --no-cache ca-certificates tzdata curl
 ENV TZ=Asia/Shanghai
 
 WORKDIR /app

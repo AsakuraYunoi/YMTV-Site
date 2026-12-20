@@ -1,8 +1,9 @@
 # ==============================================================================
-# YMTV - Fast Dockerfile with pre-compiled amd64 musl binary
+# YMTV - Fast local packaging Dockerfile (with pre-built musl binary & dist)
 # ==============================================================================
+
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata curl ffmpeg libwebp-tools
+RUN apk add --no-cache ca-certificates tzdata curl
 ENV TZ=Asia/Shanghai
 
 WORKDIR /app
@@ -11,7 +12,7 @@ COPY ymtv-server /app/ymtv-server
 COPY frontend/dist /app/frontend/dist
 COPY config.example.yaml /app/config.example.yaml
 
-RUN chmod +x /app/ymtv-server && mkdir -p /app/data
+RUN chmod +x /app/ymtv-server && mkdir -p /app/data/userdata
 
 ENV LISTEN_ADDR=0.0.0.0:8192 \
     DATA_DIR=/app/data \

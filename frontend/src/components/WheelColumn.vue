@@ -59,8 +59,6 @@ watch(
       {{ label }}
     </span>
     <div class="relative">
-      <div class="pointer-events-none absolute inset-x-0 top-0 z-10 h-[84px] bg-gradient-to-b from-white via-white/80 to-transparent" aria-hidden="true" />
-      <div class="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[84px] bg-gradient-to-t from-white via-white/80 to-transparent" aria-hidden="true" />
       <div class="pointer-events-none absolute inset-x-2 top-1/2 z-10 h-[42px] -translate-y-1/2 rounded-button border border-pujiang/10 bg-mist/70" aria-hidden="true" />
       <div
         ref="scrollRef"
@@ -68,7 +66,12 @@ watch(
         role="listbox"
         :aria-label="label"
         tabindex="0"
-        :style="{ paddingTop: '84px', paddingBottom: '84px' }"
+        :style="{
+          paddingTop: '84px',
+          paddingBottom: '84px',
+          maskImage: 'linear-gradient(to bottom, transparent 0%, black 32%, black 68%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 32%, black 68%, transparent 100%)'
+        }"
         @scroll="handleScroll"
       >
         <button

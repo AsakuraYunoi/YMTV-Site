@@ -1,0 +1,12 @@
+{
+  "image_name": "ymtv-web:latest",
+  "container_name": "ymtv-web",
+  "port": 8192,
+  "rebuild_frontend": true,
+  "build_mode": "auto",
+  "data_mode": "db",
+  "config_mode": "local",
+  "env_mode": "local",
+  "output_dir": "/Users/yunoi/Downloads/ymtv-web 2/release-docker",
+  "server_dir": "/home/Server/YMTVweb.t"
+}

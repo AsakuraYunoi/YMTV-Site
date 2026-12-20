@@ -10,7 +10,6 @@ pub mod models;
 pub mod seed;
 pub mod state;
 pub mod storage;
-pub mod transcode;
 
 use std::path::Path;
 

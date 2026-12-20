@@ -18,6 +18,10 @@ pub struct MemberDto {
     pub bio: String,
     pub equipment_model_ids: Vec<String>,
     pub created_at: String,
+    pub yunopass_id: Option<String>,
+    pub yunopass_uid: Option<i64>,
+    pub email: Option<String>,
+    pub email_verified: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -35,6 +39,10 @@ pub struct MemberRow {
     pub bio: String,
     pub equipment_model_ids: String,
     pub created_at: String,
+    pub yunopass_id: Option<String>,
+    pub yunopass_uid: Option<i64>,
+    pub email: Option<String>,
+    pub email_verified: i64,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -459,6 +467,32 @@ pub struct ForumTaxonomyInput {
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct YunoPassConfigDto {
+    pub base_url: String,
+    pub client_id: String,
+    pub pool_id: String,
+    pub turnstile_site_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YunoPassExchangeInput {
+    pub token: String,
+    pub student_id: Option<String>,
+    pub name: Option<String>,
+    pub cohort: Option<i64>,
+    pub position: Option<String>,
+    pub invite_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YunoPassSyncEmailInput {
+    pub token: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct BootstrapDto {
     pub schema_version: i64,
     pub members: Vec<MemberDto>,
@@ -484,6 +518,7 @@ pub struct BootstrapDto {
     pub bookmarked_note_ids: Vec<String>,
     pub csrf_token: Option<String>,
     pub is_admin: bool,
+    pub yunopass: YunoPassConfigDto,
 }
 
 #[derive(Debug, Deserialize)]
@@ -685,6 +720,39 @@ pub struct ResetPasswordInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AdminMemberPatch {
+    pub name: Option<String>,
+    pub student_id: Option<String>,
+    pub cohort: Option<i64>,
+    pub direction: Option<String>,
+    pub bio: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminYunoPassCreateUserInput {
+    pub email: String,
+    pub nickname: String,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub email_verified: Option<bool>,
+    pub avatar_url: Option<String>,
+    pub bind_member_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminYunoPassUserPatch {
+    pub email: Option<String>,
+    pub username: Option<String>,
+    pub nickname: Option<String>,
+    pub password: Option<String>,
+    pub email_verified: Option<bool>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RegistrationSettingsPatch {
     pub mode: String,
     pub invite_code: Option<String>,
@@ -736,5 +804,9 @@ pub fn member_from_row(row: MemberRow, student_id: String) -> MemberDto {
         bio: row.bio,
         equipment_model_ids: parse_string_array(&row.equipment_model_ids),
         created_at: row.created_at,
+        yunopass_id: row.yunopass_id,
+        yunopass_uid: row.yunopass_uid,
+        email: row.email,
+        email_verified: row.email_verified != 0,
     }
 }

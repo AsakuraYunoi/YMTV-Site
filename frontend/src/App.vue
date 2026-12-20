@@ -2,6 +2,7 @@
 import { useAppStore } from './stores/app'
 import AppToast from './components/AppToast.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
+import EmailBindModal from './components/EmailBindModal.vue'
 
 const store = useAppStore()
 
@@ -24,6 +25,7 @@ async function retry() {
     </div>
   </div>
   <RouterView v-else />
+  <EmailBindModal />
   <AppToast />
   <ImageLightbox />
 </template>

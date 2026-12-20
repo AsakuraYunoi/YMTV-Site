@@ -180,49 +180,43 @@ export async function uploadFile(
     typeof kindOrOptions === 'string' ? null : (kindOrOptions.originalUrl ?? null)
 
   const contentType = (file.type || '').split(';')[0].trim().toLowerCase()
-  // 浏览器不支持 WebP 编码回退为 JPEG/PNG 时，走服务端上传接口以触发服务端转码 WebP
-  const shouldTranscodeImageOnServer =
-    kind !== 'originals' && (contentType === 'image/jpeg' || contentType === 'image/png')
-
-  if (!shouldTranscodeImageOnServer) {
-    try {
-      const presign = await apiRequest<PresignResponse>('/api/uploads/presign', {
+  try {
+    const presign = await apiRequest<PresignResponse>('/api/uploads/presign', {
+      method: 'POST',
+      body: {
+        filename: file.name,
+        contentType,
+        size: file.size,
+        kind
+      },
+      csrfToken
+    })
+    if (!presign.fallback && presign.uploadUrl && presign.key) {
+      const putRes = await fetch(presign.uploadUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': presign.contentType || contentType
+        },
+        body: file
+      })
+      if (!putRes.ok) {
+        throw new Error(`R2 直传失败 (${putRes.status})`)
+      }
+      const confirmed = await apiRequest<{ url: string }>('/api/uploads/confirm', {
         method: 'POST',
         body: {
+          key: presign.key,
           filename: file.name,
-          contentType,
+          contentType: presign.contentType || contentType,
           size: file.size,
-          kind
+          ...(originalUrl ? { originalUrl } : {})
         },
         csrfToken
       })
-      if (!presign.fallback && presign.uploadUrl && presign.key) {
-        const putRes = await fetch(presign.uploadUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': presign.contentType || contentType
-          },
-          body: file
-        })
-        if (!putRes.ok) {
-          throw new Error(`R2 直传失败 (${putRes.status})`)
-        }
-        const confirmed = await apiRequest<{ url: string }>('/api/uploads/confirm', {
-          method: 'POST',
-          body: {
-            key: presign.key,
-            filename: file.name,
-            contentType: presign.contentType || contentType,
-            size: file.size,
-            ...(originalUrl ? { originalUrl } : {})
-          },
-          csrfToken
-        })
-        return confirmed.url
-      }
-    } catch {
-      // R2 预签名未启用或浏览器直传受 CORS 限制时，自动回退后端中转写入
+      return confirmed.url
     }
+  } catch {
+    // R2 预签名未启用或浏览器直传受 CORS 限制时，自动回退后端中转写入
   }
 
   return uploadFileViaBackend(file, csrfToken, kind, originalUrl)

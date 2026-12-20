@@ -175,10 +175,15 @@ router.beforeEach((to) => {
       query: { redirect: to.fullPath }
     }
   }
-  if (to.meta.requiresAdmin && !store.currentUserId) {
-    return {
-      path: '/admin/login',
-      query: { redirect: to.fullPath }
+  if (to.meta.requiresAdmin) {
+    if (!store.currentUserId) {
+      return {
+        path: '/admin/login',
+        query: { redirect: to.fullPath }
+      }
+    }
+    if (!store.isAdmin) {
+      return { path: '/' }
     }
   }
   return true

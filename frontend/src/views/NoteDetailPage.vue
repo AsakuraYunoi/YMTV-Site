@@ -63,15 +63,6 @@ const noteImages = computed(() => {
 const originalUrlMap = ref<Record<string, string>>({})
 const videoVariants = ref<MediaVariant[]>([])
 const videoOriginalUrl = ref('')
-const videoTranscodeStatus = ref<'none' | 'pending' | 'processing' | 'ready' | 'failed'>('none')
-let videoPollTimer: number | undefined
-
-function stopVideoPoll() {
-  if (videoPollTimer) {
-    window.clearTimeout(videoPollTimer)
-    videoPollTimer = undefined
-  }
-}
 
 async function loadPostOriginalUrls(images: string[]) {
   const next: Record<string, string> = {}
@@ -96,11 +87,9 @@ async function loadPostOriginalUrls(images: string[]) {
 }
 
 async function loadVideoMediaInfo(videoUrl: string) {
-  stopVideoPoll()
   if (!videoUrl || (!videoUrl.startsWith('/media/') && !videoUrl.startsWith('/api/media/'))) {
     videoVariants.value = []
     videoOriginalUrl.value = videoUrl
-    videoTranscodeStatus.value = 'none'
     return
   }
   try {
@@ -109,18 +98,9 @@ async function loadVideoMediaInfo(videoUrl: string) {
     )
     videoVariants.value = info.variants ?? []
     videoOriginalUrl.value = info.originalUrl || videoUrl
-    videoTranscodeStatus.value = info.transcodeStatus ?? 'none'
-    if (videoTranscodeStatus.value === 'pending' || videoTranscodeStatus.value === 'processing') {
-      videoPollTimer = window.setTimeout(() => {
-        if (note.value?.mediaType === 'video' && note.value.mediaSrc === videoUrl) {
-          void loadVideoMediaInfo(videoUrl)
-        }
-      }, 5000)
-    }
   } catch {
     videoVariants.value = []
     videoOriginalUrl.value = videoUrl
-    videoTranscodeStatus.value = 'none'
   }
 }
 
@@ -138,10 +118,8 @@ watch(
     if (videoUrl) {
       void loadVideoMediaInfo(videoUrl)
     } else {
-      stopVideoPoll()
       videoVariants.value = []
       videoOriginalUrl.value = ''
-      videoTranscodeStatus.value = 'none'
     }
   }
 )
@@ -551,7 +529,7 @@ function scrollToSection(id: string) {
 
 watch(() => route.params.noteId, () => void loadNote(), { immediate: true })
 watch(() => route.hash, () => void scrollToHashComment())
-onBeforeUnmount(() => { clearCommentImage(); stopVideoPoll() })
+onBeforeUnmount(() => { clearCommentImage() })
 </script>
 
 <template>
@@ -912,11 +890,8 @@ onBeforeUnmount(() => { clearCommentImage(); stopVideoPoll() })
                 />
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-surface px-3 py-1.5 text-[11px] text-faint">
                   <span>
-                    <template v-if="videoTranscodeStatus === 'pending' || videoTranscodeStatus === 'processing'">
-                      正在后台转码多码流 WebM，当前可直接播放原视频…
-                    </template>
-                    <template v-else-if="videoVariants.length > 0">
-                      已提供 {{ videoVariants.map((v) => v.label).join(' / ') }} WebM 与原画切换
+                    <template v-if="videoVariants.length > 0">
+                      已提供 {{ videoVariants.map((v) => v.label).join(' / ') }} 与原画切换
                     </template>
                     <template v-else>
                       当前为原视频直放

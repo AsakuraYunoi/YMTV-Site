@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageMeta } from '../../composables/usePageMeta'
 import { useToast } from '../../composables/useToast'
 import { useAppStore } from '../../stores/app'
@@ -22,7 +22,7 @@ import {
 
 usePageMeta(
   '成员管理',
-  '管理育明电视台 YMTV 台员资料、YunoPass 登录账号、字段归属说明、入台注册门槛与新成员审核。'
+  '管理育明电视台 YMTV 成员资料、YunoPass 登录账号与入台注册方式。'
 )
 
 const store = useAppStore()
@@ -35,6 +35,230 @@ const search = ref('')
 const roleFilter = ref<'all' | RoleId | 'pending'>('all')
 const busy = ref(false)
 
+// 字段筛选：成员目录（覆盖 YMTV members 表全部字段）
+type MemberColumnKey =
+  | 'member'
+  | 'id'
+  | 'student_id'
+  | 'cohort_direction'
+  | 'yunopass'
+  | 'yunopass_id'
+  | 'email_verified'
+  | 'approval_status'
+  | 'role'
+  | 'is_registered'
+  | 'bio'
+  | 'equipment_model_ids'
+  | 'avatar_url'
+  | 'banner_url'
+  | 'created_at'
+
+interface ColumnDef<K extends string> {
+  key: K
+  label: string
+  defaultVisible: boolean
+}
+
+const MEMBER_COLUMNS: ColumnDef<MemberColumnKey>[] = [
+  { key: 'member', label: '成员（头像/姓名）', defaultVisible: true },
+  { key: 'id', label: '本地 ID', defaultVisible: false },
+  { key: 'student_id', label: '学籍号', defaultVisible: true },
+  { key: 'cohort_direction', label: '职位 / 届数', defaultVisible: true },
+  { key: 'yunopass', label: 'YunoPass 绑定', defaultVisible: true },
+  { key: 'yunopass_id', label: 'YunoPass ID', defaultVisible: false },
+  { key: 'email_verified', label: '邮箱验证', defaultVisible: false },
+  { key: 'approval_status', label: '状态', defaultVisible: true },
+  { key: 'role', label: '账号角色', defaultVisible: true },
+  { key: 'is_registered', label: '注册状态', defaultVisible: false },
+  { key: 'bio', label: '个人简介', defaultVisible: false },
+  { key: 'equipment_model_ids', label: '登记器材', defaultVisible: false },
+  { key: 'avatar_url', label: '头像链接', defaultVisible: false },
+  { key: 'banner_url', label: '头图链接', defaultVisible: false },
+  { key: 'created_at', label: '加入时间', defaultVisible: true }
+]
+
+// 字段筛选：YunoPass 用户（覆盖 YunoPass users 表全部 12 个字段 + 关联本地成员）
+type YpColumnKey =
+  | 'uid'
+  | 'id'
+  | 'username'
+  | 'user'
+  | 'banner_url'
+  | 'avatar_url'
+  | 'email_verified'
+  | 'has_password'
+  | 'user_pool_id'
+  | 'connected_apps'
+  | 'linked_member'
+  | 'created_at'
+  | 'updated_at'
+
+const YP_COLUMNS: ColumnDef<YpColumnKey>[] = [
+  { key: 'uid', label: 'UID', defaultVisible: true },
+  { key: 'id', label: '内部 ID', defaultVisible: false },
+  { key: 'username', label: '用户名 (@handle)', defaultVisible: true },
+  { key: 'user', label: '用户（头像/昵称/邮箱）', defaultVisible: true },
+  { key: 'banner_url', label: '头图 S3 链接', defaultVisible: true },
+  { key: 'avatar_url', label: '头像 S3 链接', defaultVisible: false },
+  { key: 'email_verified', label: '邮箱验证', defaultVisible: false },
+  { key: 'has_password', label: '密码状态', defaultVisible: false },
+  { key: 'user_pool_id', label: '所属用户池', defaultVisible: false },
+  { key: 'connected_apps', label: '已连接应用', defaultVisible: true },
+  { key: 'linked_member', label: '关联 YMTV 成员', defaultVisible: true },
+  { key: 'created_at', label: '注册时间', defaultVisible: true },
+  { key: 'updated_at', label: '更新时间', defaultVisible: false }
+]
+
+const MEMBER_COLS_KEY = 'ymtv_members_columns_v1'
+const YP_COLS_KEY = 'ymtv_yp_users_columns_v1'
+
+function loadColumns<K extends string>(storageKey: string, defs: ColumnDef<K>[]): K[] {
+  try {
+    const raw = localStorage.getItem(storageKey)
+    if (raw) {
+      const parsed = JSON.parse(raw) as K[]
+      const valid = new Set(defs.map((c) => c.key))
+      const filtered = parsed.filter((k) => valid.has(k))
+      if (filtered.length > 0) return filtered
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return defs.filter((c) => c.defaultVisible).map((c) => c.key)
+}
+
+function saveColumns<K extends string>(storageKey: string, cols: K[]) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(cols))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const memberVisibleCols = ref<MemberColumnKey[]>(loadColumns(MEMBER_COLS_KEY, MEMBER_COLUMNS))
+const ypVisibleCols = ref<YpColumnKey[]>(loadColumns(YP_COLS_KEY, YP_COLUMNS))
+const showMemberColPicker = ref(false)
+const showYpColPicker = ref(false)
+const memberColPickerRef = ref<HTMLElement | null>(null)
+const ypColPickerRef = ref<HTMLElement | null>(null)
+
+function isMemberCol(key: MemberColumnKey) {
+  return memberVisibleCols.value.includes(key)
+}
+function toggleMemberCol(key: MemberColumnKey) {
+  const idx = memberVisibleCols.value.indexOf(key)
+  if (idx >= 0) {
+    if (memberVisibleCols.value.length <= 1) {
+      toast.error('至少保留一列')
+      return
+    }
+    memberVisibleCols.value.splice(idx, 1)
+  } else {
+    memberVisibleCols.value.push(key)
+  }
+  saveColumns(MEMBER_COLS_KEY, memberVisibleCols.value)
+}
+function selectAllMemberCols() {
+  memberVisibleCols.value = MEMBER_COLUMNS.map((c) => c.key)
+  saveColumns(MEMBER_COLS_KEY, memberVisibleCols.value)
+}
+function resetMemberCols() {
+  memberVisibleCols.value = MEMBER_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)
+  saveColumns(MEMBER_COLS_KEY, memberVisibleCols.value)
+}
+
+function isYpCol(key: YpColumnKey) {
+  return ypVisibleCols.value.includes(key)
+}
+function toggleYpCol(key: YpColumnKey) {
+  const idx = ypVisibleCols.value.indexOf(key)
+  if (idx >= 0) {
+    if (ypVisibleCols.value.length <= 1) {
+      toast.error('至少保留一列')
+      return
+    }
+    ypVisibleCols.value.splice(idx, 1)
+  } else {
+    ypVisibleCols.value.push(key)
+  }
+  saveColumns(YP_COLS_KEY, ypVisibleCols.value)
+}
+function selectAllYpCols() {
+  ypVisibleCols.value = YP_COLUMNS.map((c) => c.key)
+  saveColumns(YP_COLS_KEY, ypVisibleCols.value)
+}
+function resetYpCols() {
+  ypVisibleCols.value = YP_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)
+  saveColumns(YP_COLS_KEY, ypVisibleCols.value)
+}
+
+function onClickOutside(e: MouseEvent) {
+  const target = e.target as Node
+  if (showMemberColPicker.value && memberColPickerRef.value && !memberColPickerRef.value.contains(target)) {
+    showMemberColPicker.value = false
+  }
+  if (showYpColPicker.value && ypColPickerRef.value && !ypColPickerRef.value.contains(target)) {
+    showYpColPicker.value = false
+  }
+}
+
+onMounted(async () => {
+  document.addEventListener('click', onClickOutside)
+  await loadYunoPassStatus()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onClickOutside)
+})
+
+function safeMediaUrl(raw?: string | null): string {
+  const s = (raw || '').trim()
+  if (!s) return ''
+  const lower = s.toLowerCase()
+  if (lower.startsWith('https://') || lower.startsWith('http://')) return s
+  if (s.startsWith('/') && !s.startsWith('//')) return s
+  return ''
+}
+
+function shortUrlLabel(url?: string | null): string {
+  if (!url) return ''
+  try {
+    const u = new URL(url)
+    const parts = u.pathname.split('/').filter(Boolean)
+    const tail = parts[parts.length - 1] || u.pathname
+    return `${u.hostname}/…/${tail}`
+  } catch {
+    return url.length > 26 ? `${url.slice(0, 26)}…` : url
+  }
+}
+
+function formatDateTime(iso?: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+}
+
+async function copyText(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast.success(`已复制${label}`)
+  } catch {
+    toast.error(`没能复制${label}，可以手动选中复制`)
+  }
+}
+
+const brokenYpAvatars = ref<Record<string, boolean>>({})
+function onYpAvatarError(userId: string) {
+  brokenYpAvatars.value[userId] = true
+}
+
 // 指定管理员
 const assignModalOpen = ref(false)
 const assignStudentId = ref('')
@@ -43,7 +267,7 @@ const assignError = ref('')
 
 // 注册门槛
 const regMode = ref<RegistrationMode>(store.registrationSettings.mode)
-const inviteCode = ref(store.registrationSettings.inviteCode ?? 'YMTV2026')
+const inviteCodesText = ref((store.registrationSettings.inviteCodes?.length ? store.registrationSettings.inviteCodes : [store.registrationSettings.inviteCode ?? 'YMTV2026']).filter(Boolean).join('\n'))
 const regSaving = ref(false)
 const regMessage = ref('')
 
@@ -87,7 +311,7 @@ const ypBindForm = ref({
   emailVerified: false
 })
 
-// 独立 YunoPass 用户新增/编辑弹窗（YunoPass 用户标签页）
+// 独立 YunoPass 用户新增/编辑弹窗
 const ypUserModalOpen = ref(false)
 const ypUserModalMode = ref<'create' | 'edit'>('create')
 const ypTargetUser = ref<YunoPassAdminUser | null>(null)
@@ -105,7 +329,11 @@ watch(
   () => store.registrationSettings,
   (val) => {
     regMode.value = val.mode
-    if (val.inviteCode) inviteCode.value = val.inviteCode
+    if (val.inviteCodes && val.inviteCodes.length > 0) {
+      inviteCodesText.value = val.inviteCodes.join('\n')
+    } else if (val.inviteCode) {
+      inviteCodesText.value = val.inviteCode
+    }
   },
   { deep: true }
 )
@@ -117,7 +345,9 @@ const approvedMembers = computed(() =>
   allRegistered.value.filter((member) => member.approvalStatus === 'approved')
 )
 const pendingMembers = computed(() =>
-  allRegistered.value.filter((member) => member.approvalStatus === 'pending')
+  allRegistered.value.filter(
+    (member) => member.approvalStatus === 'pending' || member.staffApplicationStatus === 'pending'
+  )
 )
 const adminMembers = computed(() =>
   approvedMembers.value
@@ -160,16 +390,19 @@ const members = computed(() =>
         member.studentId.includes(keyword) ||
         member.direction.toLowerCase().includes(keyword) ||
         (member.email ?? '').toLowerCase().includes(keyword) ||
-        String(member.yunopassUid ?? '').includes(keyword)
+        String(member.yunopassUid ?? '').includes(keyword) ||
+        member.id.toLowerCase().includes(keyword)
       if (!matchesSearch) return false
-      if (roleFilter.value === 'pending') return member.approvalStatus === 'pending'
+      if (roleFilter.value === 'pending') {
+        return member.approvalStatus === 'pending' || member.staffApplicationStatus === 'pending'
+      }
       if (roleFilter.value === 'all') return true
       return member.role === roleFilter.value && member.approvalStatus === 'approved'
     })
     .sort((a, b) => {
       if (a.approvalStatus === 'pending' && b.approvalStatus !== 'pending') return -1
       if (b.approvalStatus === 'pending' && a.approvalStatus !== 'pending') return 1
-      return a.name.localeCompare(b.name, 'zh-CN')
+      return (a.yunopassUid ?? 999999999) - (b.yunopassUid ?? 999999999)
     })
 )
 
@@ -188,6 +421,7 @@ const filteredYpUsers = computed(() => {
   return ypUsers.value.filter((u) => {
     const linked = memberByYunoPassId.value.get(u.id)
     return (
+      u.id.toLowerCase().includes(kw) ||
       u.email.toLowerCase().includes(kw) ||
       u.nickname.toLowerCase().includes(kw) ||
       u.username.toLowerCase().includes(kw) ||
@@ -209,7 +443,7 @@ async function loadYunoPassStatus() {
       baseUrl: store.yunopassConfig.baseUrl,
       clientId: store.yunopassConfig.clientId,
       poolId: store.yunopassConfig.poolId,
-      error: caught instanceof Error ? caught.message : '无法检查 YunoPass 连接状态'
+      error: caught instanceof Error ? caught.message : '连不上 YunoPass'
     }
   } finally {
     ypStatusLoading.value = false
@@ -222,8 +456,9 @@ async function loadYunoPassUsers() {
   try {
     const res = await store.fetchYunoPassUsers(undefined, 1, 200)
     ypUsers.value = res.users ?? []
+    brokenYpAvatars.value = {}
   } catch (caught) {
-    ypUsersError.value = caught instanceof Error ? caught.message : '加载 YunoPass 用户列表失败。'
+    ypUsersError.value = caught instanceof Error ? caught.message : '拉取 YunoPass 用户失败了。'
   } finally {
     ypUsersLoading.value = false
   }
@@ -236,19 +471,20 @@ async function switchTab(tab: 'members' | 'yunopass') {
   }
 }
 
-onMounted(async () => {
-  await loadYunoPassStatus()
-})
-
 async function saveRegSettings() {
   regSaving.value = true
   regMessage.value = ''
   try {
+    const parsedCodes = inviteCodesText.value
+      .split(/[\n,，;；]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
     await store.updateRegistrationSettings(
       regMode.value,
-      regMode.value === 'invite' ? inviteCode.value.trim() : undefined
+      parsedCodes[0] || undefined,
+      parsedCodes
     )
-    regMessage.value = '注册门槛配置已保存并立即生效。'
+    regMessage.value = `已保存（当前 ${parsedCodes.length} 个邀请码）。申请台员时填任意一个都能直接通过。`
   } catch (caught) {
     regMessage.value = caught instanceof Error ? caught.message : '保存失败。'
   } finally {
@@ -266,7 +502,7 @@ function openAssignModal() {
 async function submitAssignByStudentId() {
   const sid = assignStudentId.value.trim()
   if (!/^\d{7}$/.test(sid)) {
-    assignError.value = '请输入 7 位数字学籍号。'
+    assignError.value = '学籍号要填 7 位数字。'
     return
   }
   busy.value = true
@@ -274,9 +510,9 @@ async function submitAssignByStudentId() {
   try {
     const res = await store.assignAdminByStudentId(sid)
     assignStudentId.value = ''
-    toast.success(`已将「${res.name}」指定为超级管理员`)
+    toast.success(`已把「${res.name}」设为管理员`)
   } catch (caught) {
-    assignError.value = caught instanceof Error ? caught.message : '指定管理员失败。'
+    assignError.value = caught instanceof Error ? caught.message : '没能设为管理员。'
   } finally {
     busy.value = false
   }
@@ -316,7 +552,7 @@ async function openEditMemberModal(member: Member) {
         emailVerified: detail.email_verified
       }
     } catch (caught) {
-      ypError.value = caught instanceof Error ? caught.message : '读取 YunoPass 账号详情失败。'
+      ypError.value = caught instanceof Error ? caught.message : '没拉到 YunoPass 那边的账号资料。'
     } finally {
       ypLoadingDetail.value = false
     }
@@ -335,11 +571,11 @@ async function saveYmtvFields() {
       direction: ymtvForm.value.direction.trim(),
       bio: ymtvForm.value.bio.trim()
     })
-    toast.success(`已更新「${ymtvForm.value.name.trim()}」的 YMTV 本地资料`)
+    toast.success(`已保存「${ymtvForm.value.name.trim()}」的站内资料`)
     const latest = store.members.find((m) => m.id === editingMember.value?.id)
     if (latest) editingMember.value = latest
   } catch (caught) {
-    ymtvError.value = caught instanceof Error ? caught.message : '保存 YMTV 本地资料失败。'
+    ymtvError.value = caught instanceof Error ? caught.message : '保存失败。'
   } finally {
     ymtvSaving.value = false
   }
@@ -355,12 +591,12 @@ async function saveBoundYunoPassFields() {
       email: ypEditForm.value.email.trim(),
       nickname: ypEditForm.value.nickname.trim(),
       emailVerified: ypEditForm.value.emailVerified,
-      ...(ypEditForm.value.password.trim() ? { password: ypEditForm.value.password.trim() } : {})
+      ...(ypEditForm.value.password ? { password: ypEditForm.value.password } : {})
     }
     const updated = await store.updateYunoPassUser(editingMember.value.yunopassId, patch)
     ypDetail.value = updated
     ypEditForm.value.password = ''
-    toast.success('已更新 YunoPass 账号并同步邮箱状态至 YMTV')
+    toast.success('已保存 YunoPass 账号并同步回来')
     const latest = store.members.find((m) => m.id === editingMember.value?.id)
     if (latest) editingMember.value = latest
     if (ypUsers.value.length > 0) await loadYunoPassUsers()
@@ -374,7 +610,7 @@ async function saveBoundYunoPassFields() {
 async function createAndBindYunoPass() {
   if (!editingMember.value) return
   if (!ypBindForm.value.email.trim()) {
-    ypError.value = '请填写 YunoPass 登录邮箱。'
+    ypError.value = '先填一个登录邮箱。'
     return
   }
   ypSaving.value = true
@@ -384,7 +620,7 @@ async function createAndBindYunoPass() {
       email: ypBindForm.value.email.trim(),
       nickname: ypBindForm.value.nickname.trim() || editingMember.value.name,
       username: ypBindForm.value.username.trim() || undefined,
-      password: ypBindForm.value.password.trim() || undefined,
+      password: ypBindForm.value.password || undefined,
       emailVerified: ypBindForm.value.emailVerified,
       bindMemberId: editingMember.value.id
     })
@@ -396,13 +632,13 @@ async function createAndBindYunoPass() {
       password: '',
       emailVerified: created.email_verified
     }
-    toast.success(`已为「${editingMember.value.name}」创建并绑定 YunoPass #${created.uid}`)
+    toast.success(`已建好并绑定 YunoPass #${created.uid}`)
     const latest = store.members.find((m) => m.id === editingMember.value?.id)
     if (latest) editingMember.value = latest
     await loadYunoPassStatus()
     if (ypUsers.value.length > 0) await loadYunoPassUsers()
   } catch (caught) {
-    ypError.value = caught instanceof Error ? caught.message : '创建并绑定 YunoPass 账号失败。'
+    ypError.value = caught instanceof Error ? caught.message : '创建并绑定失败。'
   } finally {
     ypSaving.value = false
   }
@@ -438,7 +674,7 @@ function openEditYunoPassUserModal(user: YunoPassAdminUser) {
 
 async function submitStandaloneYunoPassUser() {
   if (!ypStandaloneForm.value.email.trim()) {
-    ypStandaloneError.value = '请填写电子邮箱。'
+    ypStandaloneError.value = '邮箱不能为空。'
     return
   }
   ypStandaloneSaving.value = true
@@ -449,19 +685,19 @@ async function submitStandaloneYunoPassUser() {
         email: ypStandaloneForm.value.email.trim(),
         nickname: ypStandaloneForm.value.nickname.trim() || ypStandaloneForm.value.email.trim().split('@')[0],
         username: ypStandaloneForm.value.username.trim() || undefined,
-        password: ypStandaloneForm.value.password.trim() || undefined,
+        password: ypStandaloneForm.value.password || undefined,
         emailVerified: ypStandaloneForm.value.emailVerified
       })
-      toast.success(`已创建 YunoPass 用户 #${created.uid}`)
+      toast.success(`已新建 YunoPass 用户 #${created.uid}`)
     } else if (ypTargetUser.value) {
       await store.updateYunoPassUser(ypTargetUser.value.id, {
         email: ypStandaloneForm.value.email.trim(),
         nickname: ypStandaloneForm.value.nickname.trim(),
         username: ypStandaloneForm.value.username.trim() || undefined,
         emailVerified: ypStandaloneForm.value.emailVerified,
-        ...(ypStandaloneForm.value.password.trim() ? { password: ypStandaloneForm.value.password.trim() } : {})
+        ...(ypStandaloneForm.value.password ? { password: ypStandaloneForm.value.password } : {})
       })
-      toast.success('已更新 YunoPass 用户信息')
+      toast.success('已更新 YunoPass 用户资料')
     }
     ypUserModalOpen.value = false
     await loadYunoPassUsers()
@@ -476,9 +712,9 @@ async function submitStandaloneYunoPassUser() {
 async function handleDeleteYunoPassUser(user: YunoPassAdminUser) {
   const linked = memberByYunoPassId.value.get(user.id)
   const hint = linked
-    ? `该账号已绑定 YMTV 成员「${linked.name}」。删除后仅解除绑定，保留该成员在 YMTV 的作品与活动记录。`
-    : '确认从 YunoPass 用户池中永久删除该账号吗？'
-  if (!window.confirm(`确认删除 YunoPass 用户 #${user.uid}（${user.email}）吗？\n\n${hint}`)) return
+    ? `这个账号绑着 YMTV 成员「${linked.name}」。删除后只会解绑，TA 在 YMTV 的帖子和活动记录都会留着。`
+    : '删掉后就找不回来了，确定要删除吗？'
+  if (!window.confirm(`确定删除 YunoPass 用户 #${user.uid}（${user.email}）吗？\n\n${hint}`)) return
   busy.value = true
   try {
     await store.deleteYunoPassUser(user.id)
@@ -486,7 +722,7 @@ async function handleDeleteYunoPassUser(user: YunoPassAdminUser) {
     await loadYunoPassUsers()
     await loadYunoPassStatus()
   } catch (caught) {
-    toast.error(caught instanceof Error ? caught.message : '删除 YunoPass 用户失败。')
+    toast.error(caught instanceof Error ? caught.message : '删除失败。')
   } finally {
     busy.value = false
   }
@@ -496,19 +732,19 @@ async function changeRole(memberId: string, role: RoleId) {
   const member = store.members.find((item) => item.id === memberId)
   if (!member) return
   if (member.id === store.currentUser?.id && role !== 'super_admin') {
-    toast.error('不能取消当前登录账号的管理员身份')
+    toast.error('不能取消自己当前的管理员身份')
     return
   }
   if (member.role === 'super_admin' && role !== 'super_admin' && adminCount.value <= 1) {
-    toast.error('至少需要保留一位超级管理员')
+    toast.error('至少得留一位管理员')
     return
   }
-  const actionLabel = role === 'super_admin' ? `指定「${member.name}」为超级管理员` : `取消「${member.name}」的管理员身份`
-  if (!window.confirm(`确认${actionLabel}吗？`)) return
+  const actionLabel = role === 'super_admin' ? `把「${member.name}」设为管理员` : `取消「${member.name}」的管理员身份`
+  if (!window.confirm(`确定${actionLabel}吗？`)) return
   busy.value = true
   try {
     await store.updateMemberRole(memberId, role)
-    toast.success(role === 'super_admin' ? `已指定「${member.name}」为超级管理员` : `已将「${member.name}」调整为电视台成员`)
+    toast.success(role === 'super_admin' ? `已把「${member.name}」设为管理员` : `已把「${member.name}」改回普通成员`)
   } catch (caught) {
     toast.error(caught instanceof Error ? caught.message : '角色更新失败。')
   } finally {
@@ -521,7 +757,7 @@ async function changeApproval(memberId: string, status: ApprovalStatus) {
   try {
     await store.updateMemberApproval(memberId, status)
   } catch (caught) {
-    window.alert(caught instanceof Error ? caught.message : '审批操作失败。')
+    window.alert(caught instanceof Error ? caught.message : '操作失败。')
   } finally {
     busy.value = false
   }
@@ -530,7 +766,7 @@ async function changeApproval(memberId: string, status: ApprovalStatus) {
 async function handleResetPassword(memberId: string, memberName: string) {
   if (
     !window.confirm(
-      `确认重置成员「${memberName}」的 YMTV 本地旧版密码吗？\n\n注意：这不会修改 YunoPass 统一登录密码。如需重置 YunoPass 密码，请点击该成员的「编辑」按钮。`
+      `确定重置「${memberName}」的旧版学籍号密码吗？\n\n这不会动 TA 的 YunoPass 密码。如果要改统一登录密码，点「编辑」在右侧/下方分区改。`
     )
   ) {
     return
@@ -539,10 +775,10 @@ async function handleResetPassword(memberId: string, memberName: string) {
   try {
     const res = await store.resetMemberPassword(memberId)
     window.alert(
-      `成员「${memberName}」的 YMTV 本地旧版密码已重置。\n\n临时密码：${res.temporaryPassword}\n\n请线下告知该成员（仅用于学籍号本地登录）。`
+      `「${memberName}」的旧版密码已重置。\n\n临时密码：${res.temporaryPassword}\n\n请发给本人（仅学籍号登录能用）。`
     )
   } catch (caught) {
-    window.alert(caught instanceof Error ? caught.message : '密码重置失败。')
+    window.alert(caught instanceof Error ? caught.message : '重置失败。')
   } finally {
     busy.value = false
   }
@@ -552,15 +788,15 @@ async function removeMember(memberId: string) {
   const member = store.members.find((item) => item.id === memberId)
   if (!member) return
   if (member.role === 'super_admin' && adminCount.value <= 1) {
-    window.alert('至少需要保留一位超级管理员。')
+    window.alert('至少得留一位管理员。')
     return
   }
-  if (!window.confirm(`确认移除成员「${member.name}」吗？该成员发布的作品与相关互动也会一并移除。`)) return
+  if (!window.confirm(`确定移除「${member.name}」吗？TA 的帖子和互动也会一起删掉。`)) return
   busy.value = true
   try {
     await store.removeMember(memberId)
   } catch (caught) {
-    window.alert(caught instanceof Error ? caught.message : '成员移除失败。')
+    window.alert(caught instanceof Error ? caught.message : '移除失败。')
   } finally {
     busy.value = false
   }
@@ -572,64 +808,53 @@ async function removeMember(memberId: string) {
     <AdminPageHeader
       eyebrow="MEMBER DIRECTORY"
       title="成员管理"
-      description="统一管理 YMTV 本地台员资料与 YunoPass 登录注册账号，并清晰标注各字段的数据归属。"
+      description="管站内成员资料，也能直接编辑 YunoPass 登录账号。表格右上角可以勾选想看的全部字段。"
     >
       <template #actions>
         <button type="button" class="btn-secondary" @click="showOwnershipLegend = !showOwnershipLegend">
           <FontAwesomeIcon icon="info-circle" class="h-3 w-3" />
-          {{ showOwnershipLegend ? '收起字段归属' : '字段归属说明' }}
+          {{ showOwnershipLegend ? '收起说明' : '哪些字段归谁管？' }}
         </button>
         <button type="button" class="btn-primary" @click="openAssignModal">
           <FontAwesomeIcon icon="user-shield" class="h-3 w-3" />
           指定管理员
         </button>
-        <RouterLink to="/admin/roles" class="btn-secondary"><FontAwesomeIcon icon="key" class="h-3 w-3" />角色与权限</RouterLink>
+        <RouterLink to="/admin/roles" class="btn-secondary">
+          <FontAwesomeIcon icon="key" class="h-3 w-3" />
+          角色与权限
+        </RouterLink>
       </template>
     </AdminPageHeader>
 
-    <!-- 字段归属说明卡片 -->
+    <!-- 字段归属说明卡片（更通俗） -->
     <section
       v-if="showOwnershipLegend"
       class="mb-5 rounded-card border border-line/80 bg-surface p-4 shadow-soft sm:p-5"
     >
-      <div class="mb-3 flex items-center justify-between gap-2">
-        <div>
-          <p class="text-[9px] font-semibold tracking-[0.16em] text-faint">FIELD OWNERSHIP</p>
-          <h2 class="mt-0.5 text-sm font-semibold text-ink">字段归属说明（谁在控制哪份数据）</h2>
-        </div>
-      </div>
+      <h2 class="mb-3 text-[13px] font-semibold text-ink">简单来说，这些资料分两处存：</h2>
       <div class="grid gap-3 md:grid-cols-3">
-        <div class="rounded-[var(--radius-md)] border border-sky-500/25 bg-sky-500/5 p-3.5">
+        <div class="rounded-[var(--radius-md)] border border-sky-500/20 bg-sky-500/5 p-3.5">
           <span class="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
-            YunoPass 托管
+            归 YunoPass 管
           </span>
           <p class="mt-2 text-[12px] leading-relaxed text-muted">
-            存储在 YunoPass 用户池 <span class="font-mono text-ink">{{ ypStatus?.poolId || store.yunopassConfig.poolId }}</span>，用于统一登录注册：
-          </p>
-          <p class="mt-1.5 font-mono text-[11px] leading-relaxed text-ink/90">
-            id / uid（只读）、username（@用户名）、email、email_verified、nickname、统一登录密码、connected_apps
+            负责登录和注册，存在用户池 <span class="font-mono text-ink">{{ ypStatus?.poolId || store.yunopassConfig.poolId }}</span> 里：UID、@用户名、邮箱、验证状态、昵称、统一登录密码、头像与头图。
           </p>
         </div>
-        <div class="rounded-[var(--radius-md)] border border-line/80 bg-canvas/70 p-3.5">
+        <div class="rounded-[var(--radius-md)] border border-line/70 bg-canvas/70 p-3.5">
           <span class="inline-flex items-center rounded-full bg-mist px-2 py-0.5 text-[10px] font-semibold text-pujiang">
-            YMTV 本地托管
+            归 YMTV 自己管
           </span>
           <p class="mt-2 text-[12px] leading-relaxed text-muted">
-            仅存储在 YMTV 数据库，控制站内展示、权限与审核：
-          </p>
-          <p class="mt-1.5 font-mono text-[11px] leading-relaxed text-ink/90">
-            姓名、7位学籍号、届数、职位、角色、审核状态、个人简介、器材清单、本地旧版密码
+            只影响站内展示和权限：姓名、7 位学籍号、届数、职位、是不是管理员、审核状态、简介和登记的器材。
           </p>
         </div>
-        <div class="rounded-[var(--radius-md)] border border-amber-500/25 bg-amber-500/5 p-3.5">
+        <div class="rounded-[var(--radius-md)] border border-amber-500/20 bg-amber-500/5 p-3.5">
           <span class="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-400">
-            登录/编辑时同步
+            什么时候同步？
           </span>
           <p class="mt-2 text-[12px] leading-relaxed text-muted">
-            在 YunoPass 修改或重新登录时会自动同步到 YMTV：
-          </p>
-          <p class="mt-1.5 text-[11px] leading-relaxed text-ink/90">
-            <span class="font-mono">email / email_verified</span> 从 YunoPass 同步至 YMTV；<span class="font-mono">avatar_url / banner_url</span> 登录时若 YunoPass 非空会覆盖本地。
+            成员重新登录、在后台编辑账号，或者你点开「YunoPass 用户」列表时，UID、邮箱、验证状态和头像头图会自动同步回 YMTV。
           </p>
         </div>
       </div>
@@ -638,27 +863,27 @@ async function removeMember(memberId: string) {
     <div class="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
       <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
         <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="users" class="h-3 w-3 text-pujiang" />正式在册</div>
-        <p class="mt-2 text-xl font-semibold text-ink">{{ approvedMembers.length }}</p>
+        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ approvedMembers.length }}</p>
       </div>
       <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
-        <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="user-check" class="h-3 w-3 text-[var(--status-warn)]" />待审核申请</div>
-        <p class="mt-2 text-xl font-semibold text-ink">{{ pendingMembers.length }}</p>
+        <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="user-check" class="h-3 w-3 text-[var(--status-warn)]" />待审核</div>
+        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ pendingMembers.length }}</p>
       </div>
       <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
-        <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="user-shield" class="h-3 w-3 text-pujiang" />超级管理员</div>
-        <p class="mt-2 text-xl font-semibold text-ink">{{ adminCount }}</p>
+        <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="user-shield" class="h-3 w-3 text-pujiang" />管理员</div>
+        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ adminCount }}</p>
       </div>
       <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
         <div class="flex items-center gap-2 text-[11px] text-faint"><FontAwesomeIcon icon="link" class="h-3 w-3 text-sky-400" />已绑 YunoPass</div>
-        <p class="mt-2 text-xl font-semibold text-ink">{{ boundCount }} <span class="text-xs font-normal text-faint">/ {{ positionCoverage }} 职位</span></p>
+        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ boundCount }} <span class="text-xs font-normal text-faint">/ {{ positionCoverage }} 个岗位</span></p>
       </div>
     </div>
 
     <!-- YunoPass 管理接口连接状态 -->
-    <section class="mb-5 flex flex-col gap-3 rounded-card border border-line/80 bg-surface px-4 py-3.5 shadow-soft sm:flex-row sm:items-center sm:justify-between sm:px-5">
-      <div class="flex min-w-0 items-start gap-3">
+    <section class="mb-5 flex flex-col gap-3 rounded-card border border-line/80 bg-surface px-4 py-3 shadow-soft sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div class="flex min-w-0 items-center gap-3">
         <span
-          class="mt-1 inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+          class="inline-block h-2 w-2 shrink-0 rounded-full"
           :class="
             ypStatusLoading
               ? 'bg-faint animate-pulse'
@@ -669,61 +894,59 @@ async function removeMember(memberId: string) {
         />
         <div class="min-w-0 text-[12px]">
           <p class="font-medium text-ink">
-            YunoPass 池级管理接口：
-            <span v-if="ypStatusLoading" class="text-faint">检测中…</span>
+            YunoPass 连接：
+            <span v-if="ypStatusLoading" class="text-faint">检查中…</span>
             <span v-else-if="ypStatus?.connected" class="text-emerald-400">
-              已连接（池 {{ ypStatus.poolId }} · 共 {{ ypStatus.userCount ?? 0 }} 个账号）
+              正常（池 {{ ypStatus.poolId }} · 共 {{ ypStatus.userCount ?? 0 }} 人）
             </span>
-            <span v-else-if="!ypStatus?.configured" class="text-amber-400">
-              未配置管理密钥
-            </span>
-            <span v-else class="text-amber-400">
-              连接异常
-            </span>
+            <span v-else-if="!ypStatus?.configured" class="text-amber-400">还没填密钥</span>
+            <span v-else class="text-amber-400">连不上</span>
           </p>
           <p v-if="!ypStatusLoading && ypStatus?.error" class="mt-0.5 break-words text-[11px] text-muted">
-            {{ ypStatus.error }}（请在 YMTV 后端设置 <span class="font-mono">YUNOPASS_CLIENT_SECRET</span>，并在 YunoPass 为 <span class="font-mono">{{ ypStatus?.clientId || store.yunopassConfig.clientId }}</span> 开启 <span class="font-mono">allow_user_admin: true</span>）
+            {{ ypStatus.error }} — 去「后端设置 → YunoPass 接入」填好密钥，并在 YunoPass 应用里打开管理接口开关。
           </p>
           <p v-else class="mt-0.5 truncate text-[11px] text-faint">
-            {{ ypStatus?.baseUrl || store.yunopassConfig.baseUrl }} · 客户端 {{ ypStatus?.clientId || store.yunopassConfig.clientId }}
+            {{ ypStatus?.baseUrl || store.yunopassConfig.baseUrl }} · {{ ypStatus?.clientId || store.yunopassConfig.clientId }}
           </p>
         </div>
       </div>
-      <div class="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          class="btn-secondary py-1.5 text-[11px]"
-          :disabled="ypStatusLoading"
-          @click="loadYunoPassStatus"
-        >
-          刷新状态
-        </button>
-      </div>
+      <button
+        type="button"
+        class="btn-secondary shrink-0 py-1.5 text-[11px]"
+        :disabled="ypStatusLoading"
+        @click="loadYunoPassStatus"
+      >
+        刷新状态
+      </button>
     </section>
 
     <!-- 入台注册门槛设置 -->
     <section class="mb-5 rounded-card border border-line/80 bg-surface p-4 shadow-soft sm:p-5">
       <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div class="min-w-0">
-          <p class="text-[9px] font-semibold tracking-[0.16em] text-faint">REGISTRATION GATE</p>
-          <h2 class="mt-1 text-sm font-semibold text-ink">入台注册门槛设置</h2>
-          <p class="mt-1 text-[12px] text-muted">{{ REGISTRATION_MODE_META[regMode]?.description }}</p>
+          <h2 class="text-sm font-semibold text-ink">新成员怎么加入</h2>
+          <p class="mt-1 text-[12px] text-faint">{{ REGISTRATION_MODE_META[regMode]?.description }}</p>
         </div>
         <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
           <label class="block w-full sm:w-auto">
-            <span class="mb-1.5 block text-[11px] font-medium text-faint">注册方式</span>
+            <span class="mb-1.5 block text-[11px] font-medium text-faint">加入方式</span>
             <select v-model="regMode" class="field-input py-2 text-xs">
-              <option value="open">自由注册</option>
-              <option value="invite">邀请码注册</option>
-              <option value="approval">管理员审核制</option>
+              <option value="open">直接加入</option>
+              <option value="invite">凭邀请码加入</option>
+              <option value="approval">管理员审核通过后加入</option>
             </select>
           </label>
-          <label v-if="regMode === 'invite'" class="block w-full sm:w-auto">
-            <span class="mb-1.5 block text-[11px] font-medium text-faint">当前入台邀请码</span>
-            <input v-model="inviteCode" type="text" maxlength="32" placeholder="4-32 位字符" class="field-input w-full py-2 font-mono text-xs sm:w-44" />
+          <label class="block w-full sm:w-auto">
+            <span class="mb-1.5 block text-[11px] font-medium text-faint">台员邀请码（每行一个，可填多个）</span>
+            <textarea
+              v-model="inviteCodesText"
+              rows="2"
+              placeholder="如 YMTV2026&#10;YMTV2027"
+              class="field-input w-full resize-y py-1.5 font-mono text-xs leading-5 sm:w-52"
+            />
           </label>
           <button type="button" class="btn-primary w-full justify-center py-2 text-xs sm:w-auto" :disabled="regSaving" @click="saveRegSettings">
-            {{ regSaving ? '保存中…' : '保存设置' }}
+            {{ regSaving ? '保存中…' : '保存' }}
           </button>
         </div>
       </div>
@@ -731,7 +954,7 @@ async function removeMember(memberId: string) {
     </section>
 
     <!-- 视图切换：成员目录 / YunoPass 用户 -->
-    <div class="mb-3 flex flex-wrap items-center gap-1 rounded-button border border-line bg-surface p-1 w-fit">
+    <div class="mb-3 flex w-fit flex-wrap items-center gap-1 rounded-button border border-line bg-surface p-1">
       <button
         type="button"
         class="rounded-[7px] px-3.5 py-1.5 text-xs font-medium transition-colors"
@@ -753,195 +976,153 @@ async function removeMember(memberId: string) {
 
     <!-- 成员目录 Tab -->
     <section v-if="activeTab === 'members'" class="overflow-hidden rounded-card border border-line/80 bg-surface shadow-soft">
-      <div class="flex flex-col gap-3 border-b border-line/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div class="flex flex-col gap-3 border-b border-line/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div class="relative min-w-0 flex-1 sm:max-w-xs">
           <FontAwesomeIcon icon="search" class="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-faint" />
-          <input v-model="search" type="search" placeholder="搜索姓名、职位、学籍号、邮箱或 YP UID" aria-label="搜索成员" class="field-input py-2 pl-9 text-xs" />
+          <input v-model="search" type="search" placeholder="搜姓名、学籍号、邮箱、UID 或 ID" aria-label="搜索成员" class="field-input py-2 pl-9 text-xs" />
         </div>
-        <div class="flex flex-wrap items-center gap-1 rounded-button border border-line bg-canvas/60 p-1">
-          <button
-            v-for="filter in [
-              { id: 'all', label: '全部' },
-              { id: 'pending', label: `待审核 (${pendingMembers.length})` },
-              { id: 'member', label: '成员' },
-              { id: 'super_admin', label: '管理员' }
-            ]"
-            :key="filter.id"
-            type="button"
-            class="flex-1 whitespace-nowrap rounded-[7px] px-2.5 py-1.5 text-[11px] font-medium sm:flex-none sm:px-3"
-            :class="roleFilter === filter.id ? 'bg-surface text-pujiang shadow-soft' : 'text-muted hover:text-ink'"
-            @click="roleFilter = filter.id as 'all' | RoleId | 'pending'"
-          >
-            {{ filter.label }}
-          </button>
-        </div>
-      </div>
-
-      <!-- 移动端成员卡片列表 -->
-      <div v-if="members.length > 0" class="divide-y divide-line/70 lg:hidden">
-        <div v-for="member in members" :key="member.id" class="space-y-3 px-4 py-4">
-          <div class="flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-center gap-3">
-              <AvatarBadge :member="member" :size="36" />
-              <div class="min-w-0">
-                <RouterLink :to="`/members/${member.id}`" class="block truncate text-[13px] font-semibold text-ink hover:text-pujiang">
-                  {{ member.name }}
-                  <span v-if="member.id === store.currentUser?.id" class="ml-1 text-[10px] font-normal text-faint">当前账号</span>
-                </RouterLink>
-                <p class="mt-0.5 truncate font-mono text-[11px] text-faint">
-                  {{ member.studentId }} · {{ member.direction }} · {{ member.cohort }} 届
-                </p>
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- 显示字段选择器 -->
+          <div ref="memberColPickerRef" class="relative">
+            <button
+              type="button"
+              class="btn-secondary py-2 text-[11px]"
+              @click.stop="showMemberColPicker = !showMemberColPicker"
+            >
+              <FontAwesomeIcon icon="sliders-h" class="h-3 w-3" />
+              显示字段 ({{ memberVisibleCols.length }}/{{ MEMBER_COLUMNS.length }})
+            </button>
+            <div
+              v-if="showMemberColPicker"
+              class="absolute right-0 top-[calc(100%+6px)] z-40 w-56 overflow-hidden rounded-[var(--radius-md)] border border-line bg-surface shadow-xl"
+            >
+              <div class="flex items-center justify-between border-b border-line/70 bg-canvas px-3 py-2 text-[11px]">
+                <span class="font-medium text-muted">成员表字段</span>
+                <div class="flex gap-2">
+                  <button type="button" class="text-apple-link hover:underline" @click="selectAllMemberCols">全选</button>
+                  <button type="button" class="text-apple-link hover:underline" @click="resetMemberCols">默认</button>
+                </div>
+              </div>
+              <div class="max-h-72 overflow-y-auto p-1.5">
+                <label
+                  v-for="col in MEMBER_COLUMNS"
+                  :key="col.key"
+                  class="flex cursor-pointer items-center gap-2 rounded-button px-2 py-1.5 text-[12px] text-ink hover:bg-canvas"
+                >
+                  <input type="checkbox" :checked="isMemberCol(col.key)" class="rounded border-line" @change="toggleMemberCol(col.key)" />
+                  <span>{{ col.label }}</span>
+                </label>
               </div>
             </div>
-            <span
-              class="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium"
-              :class="
-                member.approvalStatus === 'approved'
-                  ? 'bg-mist text-pujiang'
-                  : member.approvalStatus === 'pending'
-                    ? 'bg-butter text-[var(--status-warn-text)]'
-                    : 'bg-blush text-[var(--status-danger-text)]'
-              "
-            >
-              {{ member.approvalStatus === 'approved' ? '正常' : member.approvalStatus === 'pending' ? '待审核' : '已拒绝' }}
-            </span>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
-            <span
-              class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-              :class="member.role === 'super_admin' ? 'bg-pujiang text-white' : 'bg-canvas text-muted'"
-            >
-              {{ member.role === 'super_admin' ? '超级管理员' : '电视台成员' }}
-            </span>
-            <span
-              v-if="member.yunopassId"
-              class="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-400"
-            >
-              YP #{{ member.yunopassUid ?? '?' }}
-            </span>
-            <span v-else class="inline-flex items-center rounded-full bg-canvas px-2 py-0.5 text-[10px] text-faint">
-              未绑 YP
-            </span>
-            <span v-if="member.email" class="truncate text-[11px] text-faint">{{ member.email }}</span>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2 pt-0.5">
+          <div class="flex flex-wrap items-center gap-1 rounded-button border border-line bg-canvas/60 p-1">
             <button
+              v-for="filter in [
+                { id: 'all', label: '全部' },
+                { id: 'pending', label: `待审核 (${pendingMembers.length})` },
+                { id: 'guest', label: '游客' },
+                { id: 'member', label: '台员' },
+                { id: 'super_admin', label: '管理员' }
+              ]"
+              :key="filter.id"
               type="button"
-              class="inline-flex h-8 items-center gap-1 rounded-button border border-pujiang/35 bg-mist/60 px-3 text-[11px] font-medium text-pujiang hover:bg-pujiang hover:text-white"
-              @click="openEditMemberModal(member)"
+              class="whitespace-nowrap rounded-[7px] px-2.5 py-1 text-[11px] font-medium"
+              :class="roleFilter === filter.id ? 'bg-surface text-pujiang shadow-soft' : 'text-muted hover:text-ink'"
+              @click="roleFilter = filter.id as 'all' | RoleId | 'pending'"
             >
-              <FontAwesomeIcon icon="edit" class="h-2.5 w-2.5" />
-              编辑
-            </button>
-            <template v-if="member.approvalStatus === 'pending'">
-              <button
-                type="button"
-                class="rounded-button bg-pujiang px-3 py-1.5 text-[11px] font-medium text-white hover:bg-pujiang-light"
-                :disabled="busy"
-                @click="changeApproval(member.id, 'approved')"
-              >
-                通过
-              </button>
-              <button
-                type="button"
-                class="rounded-button border border-danger/30 bg-surface px-3 py-1.5 text-[11px] font-medium text-danger hover:bg-blush"
-                :disabled="busy"
-                @click="changeApproval(member.id, 'rejected')"
-              >
-                拒绝
-              </button>
-            </template>
-            <button
-              v-if="member.approvalStatus === 'approved' && member.role !== 'super_admin'"
-              type="button"
-              class="inline-flex h-8 items-center rounded-full border border-apple-link/40 px-3 text-[11px] font-medium text-apple-link hover:bg-pujiang hover:text-white disabled:opacity-40"
-              :disabled="busy"
-              @click="changeRole(member.id, 'super_admin')"
-            >
-              设为管理员
-            </button>
-            <button
-              v-else-if="member.approvalStatus === 'approved' && member.role === 'super_admin' && member.id !== store.currentUser?.id && adminCount > 1"
-              type="button"
-              class="inline-flex h-8 items-center rounded-full border border-line px-3 text-[11px] text-faint hover:border-danger/40 hover:text-danger disabled:opacity-40"
-              :disabled="busy"
-              @click="changeRole(member.id, 'member')"
-            >
-              取消管理员
-            </button>
-            <button
-              v-if="member.approvalStatus === 'approved'"
-              type="button"
-              class="inline-flex h-8 items-center gap-1 rounded-button border border-line bg-surface px-2.5 text-[11px] text-muted hover:border-pujiang/30 hover:text-pujiang"
-              :disabled="busy"
-              @click="handleResetPassword(member.id, member.name)"
-            >
-              <FontAwesomeIcon icon="key" class="h-2.5 w-2.5" />
-              本地密码
-            </button>
-            <button
-              type="button"
-              :disabled="member.id === store.currentUser?.id || (member.role === 'super_admin' && adminCount <= 1) || busy"
-              :aria-label="`移除${member.name}`"
-              class="ml-auto inline-flex h-8 items-center gap-1 rounded-button px-2.5 text-[11px] text-faint hover:bg-blush hover:text-danger disabled:cursor-not-allowed disabled:opacity-30"
-              @click="removeMember(member.id)"
-            >
-              <FontAwesomeIcon icon="trash-alt" class="h-3 w-3" />
-              移除
+              {{ filter.label }}
             </button>
           </div>
         </div>
       </div>
 
-      <!-- 桌面端表格 -->
-      <div v-if="members.length > 0" class="hidden overflow-x-auto lg:block">
-        <table class="admin-table min-w-[1040px]">
+      <!-- 桌面端 & 横向滚动全字段表格 -->
+      <div v-if="members.length > 0" class="overflow-x-auto">
+        <table class="admin-table min-w-[920px]">
           <thead>
             <tr>
-              <th>成员</th>
-              <th>职位 / 届数</th>
-              <th>学籍号</th>
-              <th>YunoPass 绑定</th>
-              <th>状态</th>
-              <th>账号角色</th>
+              <th v-if="isMemberCol('member')">成员</th>
+              <th v-if="isMemberCol('id')">本地 ID</th>
+              <th v-if="isMemberCol('student_id')">学籍号</th>
+              <th v-if="isMemberCol('cohort_direction')">职位 / 届数</th>
+              <th v-if="isMemberCol('yunopass')">YunoPass 绑定</th>
+              <th v-if="isMemberCol('yunopass_id')">YunoPass ID</th>
+              <th v-if="isMemberCol('email_verified')">邮箱验证</th>
+              <th v-if="isMemberCol('approval_status')">状态</th>
+              <th v-if="isMemberCol('role')">角色</th>
+              <th v-if="isMemberCol('is_registered')">已注册</th>
+              <th v-if="isMemberCol('bio')">简介</th>
+              <th v-if="isMemberCol('equipment_model_ids')">登记器材</th>
+              <th v-if="isMemberCol('avatar_url')">头像链接</th>
+              <th v-if="isMemberCol('banner_url')">头图链接</th>
+              <th v-if="isMemberCol('created_at')">加入时间</th>
               <th class="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="member in members" :key="member.id">
-              <td>
+              <td v-if="isMemberCol('member')">
                 <div class="flex items-center gap-3">
                   <AvatarBadge :member="member" :size="34" />
                   <div class="min-w-0">
-                    <RouterLink :to="`/members/${member.id}`" class="truncate text-xs font-medium text-ink hover:text-pujiang">
+                    <RouterLink :to="`/members/${member.id}`" class="whitespace-nowrap text-xs font-medium text-ink hover:text-pujiang">
                       {{ member.name }}
-                      <span v-if="member.id === store.currentUser?.id" class="ml-2 text-[9px] text-faint">当前账号</span>
+                      <span v-if="member.id === store.currentUser?.id" class="ml-1.5 text-[10px] font-normal text-faint">当前账号</span>
                     </RouterLink>
-                    <p class="mt-0.5 text-[10px] text-faint">{{ new Date(member.createdAt).toLocaleDateString('zh-CN') }}</p>
                   </div>
                 </div>
               </td>
-              <td class="whitespace-nowrap text-xs text-muted">{{ member.direction }} · {{ member.cohort }} 届</td>
-              <td><p class="font-mono text-[11px] tracking-[0.08em] text-muted">{{ member.studentId }}</p></td>
-              <td>
+              <td v-if="isMemberCol('id')">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 font-mono text-[11px] text-faint hover:text-ink"
+                  :title="`点击复制完整 ID：${member.id}`"
+                  @click="copyText(member.id, '本地 ID')"
+                >
+                  {{ member.id.slice(0, 8) }}…
+                </button>
+              </td>
+              <td v-if="isMemberCol('student_id')">
+                <span class="font-mono text-[11px] tracking-[0.06em] text-muted">{{ member.studentId }}</span>
+              </td>
+              <td v-if="isMemberCol('cohort_direction')" class="whitespace-nowrap text-xs text-muted">
+                {{ member.direction }} · {{ member.cohort }} 届
+              </td>
+              <td v-if="isMemberCol('yunopass')">
                 <div v-if="member.yunopassId" class="min-w-0">
                   <span class="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-sky-400">
                     YP #{{ member.yunopassUid ?? '?' }}
                   </span>
                   <p v-if="member.email" class="mt-0.5 max-w-[180px] truncate text-[10px] text-faint" :title="member.email">
                     {{ member.email }}
-                    <span v-if="member.emailVerified" class="ml-1 text-emerald-400">已验证</span>
                   </p>
                 </div>
-                <span v-else class="inline-flex items-center rounded-full bg-canvas px-2 py-0.5 text-[10px] text-faint">
-                  未绑定
+                <span v-else class="inline-flex items-center rounded-full bg-canvas px-2 py-0.5 text-[10px] text-faint">未绑定</span>
+              </td>
+              <td v-if="isMemberCol('yunopass_id')">
+                <button
+                  v-if="member.yunopassId"
+                  type="button"
+                  class="font-mono text-[11px] text-faint hover:text-ink"
+                  :title="`点击复制：${member.yunopassId}`"
+                  @click="copyText(member.yunopassId, 'YunoPass ID')"
+                >
+                  {{ member.yunopassId.slice(0, 8) }}…
+                </button>
+                <span v-else class="text-[11px] text-faint">—</span>
+              </td>
+              <td v-if="isMemberCol('email_verified')">
+                <span
+                  class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium"
+                  :class="member.emailVerified ? 'bg-emerald-500/12 text-emerald-400' : 'bg-canvas text-faint'"
+                >
+                  {{ member.emailVerified ? '已验证' : '未验证' }}
                 </span>
               </td>
-              <td>
+              <td v-if="isMemberCol('approval_status')" class="whitespace-nowrap">
                 <span
-                  class="rounded-full px-2.5 py-1 text-[10px] font-medium"
+                  class="inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10px] font-medium"
                   :class="
                     member.approvalStatus === 'approved'
                       ? 'bg-mist text-pujiang'
@@ -953,18 +1134,24 @@ async function removeMember(memberId: string) {
                   {{ member.approvalStatus === 'approved' ? '正常' : member.approvalStatus === 'pending' ? '待审核' : '已拒绝' }}
                 </span>
               </td>
-              <td>
-                <div class="flex items-center gap-2">
+              <td v-if="isMemberCol('role')">
+                <div class="flex items-center gap-2 whitespace-nowrap">
                   <span
                     class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium"
-                    :class="member.role === 'super_admin' ? 'bg-pujiang text-white' : 'bg-canvas text-muted'"
+                    :class="
+                      member.role === 'super_admin'
+                        ? 'bg-pujiang text-white'
+                        : member.role === 'guest'
+                          ? 'bg-amber-500/15 text-amber-400'
+                          : 'bg-canvas text-muted'
+                    "
                   >
-                    {{ member.role === 'super_admin' ? '超级管理员' : '电视台成员' }}
+                    {{ member.role === 'super_admin' ? '管理员' : member.role === 'guest' ? '游客' : '台员' }}
                   </span>
                   <button
                     v-if="member.approvalStatus === 'approved' && member.role !== 'super_admin'"
                     type="button"
-                    class="inline-flex h-7 items-center rounded-full border border-apple-link/40 px-2.5 text-[11px] font-medium text-apple-link transition-colors hover:bg-pujiang hover:text-white disabled:opacity-40"
+                    class="inline-flex h-6 items-center rounded-full border border-apple-link/40 px-2 text-[10px] font-medium text-apple-link hover:bg-pujiang hover:text-white disabled:opacity-40"
                     :disabled="busy"
                     @click="changeRole(member.id, 'super_admin')"
                   >
@@ -973,7 +1160,7 @@ async function removeMember(memberId: string) {
                   <button
                     v-else-if="member.approvalStatus === 'approved' && member.role === 'super_admin' && member.id !== store.currentUser?.id && adminCount > 1"
                     type="button"
-                    class="inline-flex h-7 items-center rounded-full border border-line px-2.5 text-[11px] text-faint transition-colors hover:border-danger/40 hover:text-danger disabled:opacity-40"
+                    class="inline-flex h-6 items-center rounded-full border border-line px-2 text-[10px] text-faint hover:border-danger/40 hover:text-danger disabled:opacity-40"
                     :disabled="busy"
                     @click="changeRole(member.id, 'member')"
                   >
@@ -981,40 +1168,53 @@ async function removeMember(memberId: string) {
                   </button>
                 </div>
               </td>
+              <td v-if="isMemberCol('is_registered')" class="text-[11px] text-muted">
+                {{ member.isRegistered ? '是' : '否' }}
+              </td>
+              <td v-if="isMemberCol('bio')" class="max-w-[200px] truncate text-[11px] text-muted" :title="member.bio">
+                {{ member.bio || '—' }}
+              </td>
+              <td v-if="isMemberCol('equipment_model_ids')" class="whitespace-nowrap font-mono text-[11px] text-muted">
+                {{ member.equipmentModelIds?.length ?? 0 }} 件
+              </td>
+              <td v-if="isMemberCol('avatar_url')">
+                <div v-if="safeMediaUrl(member.avatar)" class="flex items-center gap-1.5">
+                  <a :href="safeMediaUrl(member.avatar)" target="_blank" rel="noopener noreferrer" class="max-w-[150px] truncate font-mono text-[11px] text-apple-link hover:underline" :title="member.avatar ?? ''">
+                    {{ shortUrlLabel(member.avatar) }}
+                  </a>
+                  <button type="button" class="text-[10px] text-faint hover:text-ink" @click="copyText(safeMediaUrl(member.avatar), '头像链接')">复制</button>
+                </div>
+                <span v-else class="text-[11px] text-faint">未设置</span>
+              </td>
+              <td v-if="isMemberCol('banner_url')">
+                <div v-if="safeMediaUrl(member.banner)" class="flex items-center gap-1.5">
+                  <a :href="safeMediaUrl(member.banner)" target="_blank" rel="noopener noreferrer" class="max-w-[150px] truncate font-mono text-[11px] text-apple-link hover:underline" :title="member.banner ?? ''">
+                    {{ shortUrlLabel(member.banner) }}
+                  </a>
+                  <button type="button" class="text-[10px] text-faint hover:text-ink" @click="copyText(safeMediaUrl(member.banner), '头图链接')">复制</button>
+                </div>
+                <span v-else class="text-[11px] text-faint">未设置</span>
+              </td>
+              <td v-if="isMemberCol('created_at')" class="whitespace-nowrap font-mono text-[11px] text-faint">
+                {{ formatDateTime(member.createdAt) }}
+              </td>
               <td>
-                <div class="flex items-center justify-end gap-1.5">
+                <div class="flex items-center justify-end gap-1.5 whitespace-nowrap">
                   <button
                     type="button"
-                    :title="`编辑${member.name}（YMTV 本地与 YunoPass 字段）`"
                     class="inline-flex h-8 items-center gap-1 rounded-button border border-pujiang/35 bg-mist/60 px-2.5 text-[10px] font-medium text-pujiang hover:bg-pujiang hover:text-white"
                     @click="openEditMemberModal(member)"
                   >
                     <FontAwesomeIcon icon="edit" class="h-2.5 w-2.5" />
                     编辑
                   </button>
-                  <template v-if="member.approvalStatus === 'pending'">
-                    <button
-                      type="button"
-                      class="rounded-button bg-pujiang px-2.5 py-1.5 text-[10px] font-medium text-white hover:bg-pujiang-light"
-                      :disabled="busy"
-                      @click="changeApproval(member.id, 'approved')"
-                    >
-                      通过
-                    </button>
-                    <button
-                      type="button"
-                      class="rounded-button border border-danger/30 bg-surface px-2.5 py-1.5 text-[10px] font-medium text-danger hover:bg-blush"
-                      :disabled="busy"
-                      @click="changeApproval(member.id, 'rejected')"
-                    >
-                      拒绝
-                    </button>
+                  <template v-if="member.approvalStatus === 'pending' || member.staffApplicationStatus === 'pending'">
+                    <button type="button" class="rounded-button bg-pujiang px-2.5 py-1.5 text-[10px] font-medium text-white hover:bg-pujiang-light" :disabled="busy" @click="changeApproval(member.id, 'approved')">{{ member.staffApplicationStatus === 'pending' ? '通过转台员' : '通过' }}</button>
+                    <button type="button" class="rounded-button border border-danger/30 bg-surface px-2.5 py-1.5 text-[10px] font-medium text-danger hover:bg-blush" :disabled="busy" @click="changeApproval(member.id, 'rejected')">拒绝</button>
                   </template>
                   <button
                     v-if="member.approvalStatus === 'approved'"
                     type="button"
-                    :title="`重置${member.name}的 YMTV 本地旧版密码（不影响 YunoPass 登录密码）`"
-                    :aria-label="`重置${member.name}的本地旧版密码`"
                     class="inline-flex h-8 items-center gap-1 rounded-button border border-line bg-surface px-2.5 text-[10px] text-muted hover:border-pujiang/30 hover:text-pujiang"
                     :disabled="busy"
                     @click="handleResetPassword(member.id, member.name)"
@@ -1037,97 +1237,195 @@ async function removeMember(memberId: string) {
           </tbody>
         </table>
       </div>
-      <div v-if="members.length === 0" class="px-6 py-12 text-center">
-        <p class="text-xs text-muted">没有符合条件的已注册成员</p>
+      <div v-else class="px-6 py-12 text-center">
+        <p class="text-xs text-muted">没有找到符合条件的成员</p>
       </div>
-      <div class="border-t border-line/70 px-5 py-3 text-[10px] text-faint">共 {{ members.length }} 位成员</div>
+      <div class="border-t border-line/70 px-5 py-3 text-[11px] text-faint">共 {{ members.length }} 位成员</div>
     </section>
 
-    <!-- YunoPass 用户池管理 Tab -->
+    <!-- YunoPass 用户池管理 Tab（全部 12 个表字段 + 关联 YMTV 成员） -->
     <section v-else class="overflow-hidden rounded-card border border-line/80 bg-surface shadow-soft">
-      <div class="flex flex-col gap-3 border-b border-line/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div class="flex flex-col gap-3 border-b border-line/70 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div class="relative min-w-0 flex-1 sm:max-w-xs">
           <FontAwesomeIcon icon="search" class="pointer-events-none absolute left-3 top-1/2 h-3 w-3 -translate-y-1/2 text-faint" />
-          <input v-model="ypSearch" type="search" placeholder="搜索邮箱、昵称、@用户名、UID 或关联成员" class="field-input py-2 pl-9 text-xs" />
+          <input v-model="ypSearch" type="search" placeholder="搜 UID、ID、邮箱、昵称、@用户名或成员名" class="field-input py-2 pl-9 text-xs" />
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <div ref="ypColPickerRef" class="relative">
+            <button
+              type="button"
+              class="btn-secondary py-2 text-[11px]"
+              @click.stop="showYpColPicker = !showYpColPicker"
+            >
+              <FontAwesomeIcon icon="sliders-h" class="h-3 w-3" />
+              显示字段 ({{ ypVisibleCols.length }}/{{ YP_COLUMNS.length }})
+            </button>
+            <div
+              v-if="showYpColPicker"
+              class="absolute right-0 top-[calc(100%+6px)] z-40 w-56 overflow-hidden rounded-[var(--radius-md)] border border-line bg-surface shadow-xl"
+            >
+              <div class="flex items-center justify-between border-b border-line/70 bg-canvas px-3 py-2 text-[11px]">
+                <span class="font-medium text-muted">YunoPass 用户表字段</span>
+                <div class="flex gap-2">
+                  <button type="button" class="text-apple-link hover:underline" @click="selectAllYpCols">全选</button>
+                  <button type="button" class="text-apple-link hover:underline" @click="resetYpCols">默认</button>
+                </div>
+              </div>
+              <div class="max-h-72 overflow-y-auto p-1.5">
+                <label
+                  v-for="col in YP_COLUMNS"
+                  :key="col.key"
+                  class="flex cursor-pointer items-center gap-2 rounded-button px-2 py-1.5 text-[12px] text-ink hover:bg-canvas"
+                >
+                  <input type="checkbox" :checked="isYpCol(col.key)" class="rounded border-line" @change="toggleYpCol(col.key)" />
+                  <span>{{ col.label }}</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
           <button type="button" class="btn-secondary py-2 text-xs" :disabled="ypUsersLoading || !ypStatus?.connected" @click="loadYunoPassUsers">
-            {{ ypUsersLoading ? '加载中…' : '刷新列表' }}
+            {{ ypUsersLoading ? '加载中…' : '刷新并同步' }}
           </button>
           <button type="button" class="btn-primary py-2 text-xs" :disabled="!ypStatus?.connected" @click="openCreateYunoPassUserModal">
-            新增 YunoPass 用户
+            新增用户
           </button>
         </div>
       </div>
 
       <div v-if="!ypStatus?.connected" class="px-6 py-12 text-center">
-        <p class="text-sm font-medium text-ink">YunoPass 池级管理接口尚未连接</p>
+        <p class="text-sm font-medium text-ink">还没连上 YunoPass 管理接口</p>
         <p class="mt-2 text-xs text-muted">
-          请在 YMTV 后端配置 <span class="font-mono">YUNOPASS_CLIENT_SECRET</span>（或 <span class="font-mono">yunopass.client_secret</span>），并确保 YunoPass 中该客户端已设置 <span class="font-mono">allow_user_admin: true</span>。
+          去「后端设置 → YunoPass 接入」填好 Client Secret，并确认 YunoPass 里这个应用已经开了「管理接口」开关。
         </p>
       </div>
       <div v-else-if="ypUsersError" class="px-6 py-12 text-center">
         <p class="text-xs text-danger">{{ ypUsersError }}</p>
       </div>
       <div v-else-if="ypUsersLoading" class="px-6 py-12 text-center">
-        <p class="text-xs text-muted">正在加载 YunoPass 用户池数据…</p>
+        <p class="text-xs text-muted">正在加载 YunoPass 用户数据…</p>
       </div>
       <div v-else-if="filteredYpUsers.length > 0" class="overflow-x-auto">
-        <table class="admin-table min-w-[960px]">
+        <table class="admin-table min-w-[920px]">
           <thead>
             <tr>
-              <th>UID / 账号</th>
-              <th>邮箱（YunoPass）</th>
-              <th>关联 YMTV 成员</th>
-              <th>密码状态</th>
-              <th>创建时间</th>
+              <th v-if="isYpCol('uid')">UID</th>
+              <th v-if="isYpCol('id')">内部 ID</th>
+              <th v-if="isYpCol('username')">用户名</th>
+              <th v-if="isYpCol('user')">用户</th>
+              <th v-if="isYpCol('banner_url')">头图 S3 链接</th>
+              <th v-if="isYpCol('avatar_url')">头像 S3 链接</th>
+              <th v-if="isYpCol('email_verified')">邮箱验证</th>
+              <th v-if="isYpCol('has_password')">密码状态</th>
+              <th v-if="isYpCol('user_pool_id')">所属用户池</th>
+              <th v-if="isYpCol('connected_apps')">已连接应用</th>
+              <th v-if="isYpCol('linked_member')">关联 YMTV 成员</th>
+              <th v-if="isYpCol('created_at')">注册时间</th>
+              <th v-if="isYpCol('updated_at')">更新时间</th>
               <th class="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="u in filteredYpUsers" :key="u.id">
-              <td>
-                <div class="min-w-0">
-                  <p class="text-xs font-medium text-ink">
-                    {{ u.nickname || '未设置昵称' }}
-                    <span class="ml-1.5 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-400">#{{ u.uid }}</span>
-                  </p>
-                  <p class="mt-0.5 font-mono text-[10px] text-faint">@{{ u.username }}</p>
+              <td v-if="isYpCol('uid')">
+                <code class="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-400">#{{ u.uid }}</code>
+              </td>
+              <td v-if="isYpCol('id')">
+                <button
+                  type="button"
+                  class="font-mono text-[11px] text-faint hover:text-ink"
+                  :title="`点击复制完整 ID：${u.id}`"
+                  @click="copyText(u.id, '内部 ID')"
+                >
+                  {{ u.id.slice(0, 10) }}…
+                </button>
+              </td>
+              <td v-if="isYpCol('username')">
+                <code class="whitespace-nowrap font-mono text-[11px] text-ink">@{{ u.username || '—' }}</code>
+              </td>
+              <td v-if="isYpCol('user')">
+                <div class="flex items-center gap-2.5">
+                  <div class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line/80 bg-canvas text-[11px] font-semibold text-ink">
+                    <img
+                      v-if="safeMediaUrl(u.avatar_url) && !brokenYpAvatars[u.id]"
+                      :src="safeMediaUrl(u.avatar_url)"
+                      :alt="u.nickname || u.email"
+                      class="h-full w-full object-cover"
+                      loading="lazy"
+                      @error="onYpAvatarError(u.id)"
+                    />
+                    <span v-else>{{ (u.nickname || u.email).charAt(0).toUpperCase() }}</span>
+                  </div>
+                  <div class="min-w-0">
+                    <p class="whitespace-nowrap text-xs font-medium text-ink">{{ u.nickname || '未设置昵称' }}</p>
+                    <p class="font-mono text-[10px] text-faint">{{ u.email }}</p>
+                  </div>
                 </div>
               </td>
-              <td>
-                <div class="flex items-center gap-1.5">
-                  <span class="text-xs text-muted">{{ u.email }}</span>
+              <td v-if="isYpCol('banner_url')">
+                <div v-if="safeMediaUrl(u.banner_url)" class="flex items-center gap-1.5">
+                  <a :href="safeMediaUrl(u.banner_url)" target="_blank" rel="noopener noreferrer" class="max-w-[160px] truncate font-mono text-[11px] text-apple-link hover:underline" :title="u.banner_url ?? ''">
+                    {{ shortUrlLabel(u.banner_url) }}
+                  </a>
+                  <button type="button" class="text-[10px] text-faint hover:text-ink" @click="copyText(safeMediaUrl(u.banner_url), '头图链接')">复制</button>
+                </div>
+                <span v-else class="text-[11px] text-faint">未设置</span>
+              </td>
+              <td v-if="isYpCol('avatar_url')">
+                <div v-if="safeMediaUrl(u.avatar_url)" class="flex items-center gap-1.5">
+                  <a :href="safeMediaUrl(u.avatar_url)" target="_blank" rel="noopener noreferrer" class="max-w-[160px] truncate font-mono text-[11px] text-apple-link hover:underline" :title="u.avatar_url ?? ''">
+                    {{ shortUrlLabel(u.avatar_url) }}
+                  </a>
+                  <button type="button" class="text-[10px] text-faint hover:text-ink" @click="copyText(safeMediaUrl(u.avatar_url), '头像链接')">复制</button>
+                </div>
+                <span v-else class="text-[11px] text-faint">未设置</span>
+              </td>
+              <td v-if="isYpCol('email_verified')">
+                <span
+                  class="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                  :class="u.email_verified ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'"
+                >
+                  {{ u.email_verified ? '已验证' : '未验证' }}
+                </span>
+              </td>
+              <td v-if="isYpCol('has_password')">
+                <span class="rounded-full bg-canvas px-2 py-0.5 text-[10px] text-muted">
+                  {{ u.has_password ? '已设密码' : '无密码' }}
+                </span>
+              </td>
+              <td v-if="isYpCol('user_pool_id')">
+                <code class="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-muted">{{ u.user_pool_id }}</code>
+              </td>
+              <td v-if="isYpCol('connected_apps')">
+                <div v-if="u.connected_apps && u.connected_apps.length > 0" class="flex flex-wrap gap-1">
                   <span
-                    class="rounded-full px-1.5 py-0.5 text-[9px] font-medium"
-                    :class="u.email_verified ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'"
+                    v-for="app in u.connected_apps"
+                    :key="app.client_id"
+                    class="rounded bg-mist px-1.5 py-0.5 text-[10px] font-medium text-pujiang"
+                    :title="`Client ID: ${app.client_id}`"
                   >
-                    {{ u.email_verified ? '已验证' : '未验证' }}
+                    {{ app.app_name }}
                   </span>
                 </div>
+                <span v-else class="text-[11px] text-faint">暂未连接</span>
               </td>
-              <td>
+              <td v-if="isYpCol('linked_member')">
                 <template v-if="memberByYunoPassId.get(u.id)">
-                  <RouterLink
-                    :to="`/members/${memberByYunoPassId.get(u.id)!.id}`"
-                    class="text-xs font-medium text-pujiang hover:underline"
-                  >
+                  <RouterLink :to="`/members/${memberByYunoPassId.get(u.id)!.id}`" class="whitespace-nowrap text-xs font-medium text-pujiang hover:underline">
                     {{ memberByYunoPassId.get(u.id)!.name }}
                   </RouterLink>
                   <p class="font-mono text-[10px] text-faint">{{ memberByYunoPassId.get(u.id)!.studentId }}</p>
                 </template>
                 <span v-else class="text-[11px] text-faint">未绑定</span>
               </td>
-              <td>
-                <span class="text-[11px]" :class="u.has_password ? 'text-muted' : 'text-faint'">
-                  {{ u.has_password ? '已设密码' : '无密码' }}
-                </span>
+              <td v-if="isYpCol('created_at')" class="whitespace-nowrap font-mono text-[11px] text-faint">
+                {{ formatDateTime(u.created_at) }}
               </td>
-              <td class="text-[11px] text-faint">
-                {{ new Date(u.created_at).toLocaleDateString('zh-CN') }}
+              <td v-if="isYpCol('updated_at')" class="whitespace-nowrap font-mono text-[11px] text-faint">
+                {{ formatDateTime(u.updated_at) }}
               </td>
               <td>
-                <div class="flex items-center justify-end gap-1.5">
+                <div class="flex items-center justify-end gap-1.5 whitespace-nowrap">
                   <button
                     type="button"
                     class="inline-flex h-8 items-center gap-1 rounded-button border border-sky-500/35 bg-sky-500/10 px-2.5 text-[10px] font-medium text-sky-400 hover:bg-sky-500 hover:text-white"
@@ -1154,28 +1452,26 @@ async function removeMember(memberId: string) {
       <div v-else class="px-6 py-12 text-center">
         <p class="text-xs text-muted">没有匹配的 YunoPass 用户</p>
       </div>
-      <div v-if="ypStatus?.connected" class="border-t border-line/70 px-5 py-3 text-[10px] text-faint">
+      <div v-if="ypStatus?.connected" class="border-t border-line/70 px-5 py-3 text-[11px] text-faint">
         用户池 {{ ypStatus.poolId }} · 共 {{ filteredYpUsers.length }} 个账号
       </div>
     </section>
 
-    <!-- 成员综合编辑弹窗：分区展示 YMTV 本地字段 vs YunoPass 托管字段 -->
+    <!-- 成员综合编辑弹窗 -->
     <AppModal
       :open="editModalOpen"
       :title="editingMember ? `编辑成员：${editingMember.name}` : '编辑成员'"
-      description="下方已按数据归属拆分，修改任一分区时请点击对应分区的保存按钮。"
+      description="下面分成站内资料和 YunoPass 登录账号两块，改哪块点哪块的保存就行。"
       width-class="max-w-2xl"
       @close="editModalOpen = false"
     >
       <div v-if="editingMember" class="space-y-5">
-        <!-- 分区 1：YMTV 本地托管 -->
         <section class="rounded-[var(--radius-md)] border border-line/80 bg-canvas p-4">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <h3 class="text-[13px] font-semibold text-ink">站内档案资料</h3>
-              <span class="rounded-full bg-mist px-2 py-0.5 text-[10px] font-semibold text-pujiang">YMTV 本地托管</span>
+              <h3 class="text-[13px] font-semibold text-ink">站内资料</h3>
+              <span class="rounded-full bg-mist px-2 py-0.5 text-[10px] font-semibold text-pujiang">归 YMTV 管</span>
             </div>
-            <span class="font-mono text-[10px] text-faint">ymtv.sqlite</span>
           </div>
           <div class="grid gap-3 sm:grid-cols-2">
             <label class="block">
@@ -1204,35 +1500,33 @@ async function removeMember(memberId: string) {
           <p v-if="ymtvError" class="mt-2 text-[11px] text-danger">{{ ymtvError }}</p>
           <div class="mt-3 flex justify-end">
             <button type="button" class="btn-primary py-2 text-xs" :disabled="ymtvSaving" @click="saveYmtvFields">
-              {{ ymtvSaving ? '保存中…' : '保存 YMTV 本地资料' }}
+              {{ ymtvSaving ? '保存中…' : '保存站内资料' }}
             </button>
           </div>
         </section>
 
-        <!-- 分区 2：YunoPass 托管 -->
         <section class="rounded-[var(--radius-md)] border border-sky-500/30 bg-sky-500/5 p-4">
           <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
-              <h3 class="text-[13px] font-semibold text-ink">统一登录注册账号</h3>
-              <span class="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400">YunoPass 托管</span>
+              <h3 class="text-[13px] font-semibold text-ink">YunoPass 登录账号</h3>
+              <span class="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400">归 YunoPass 管</span>
             </div>
             <span class="font-mono text-[10px] text-faint">池：{{ ypStatus?.poolId || store.yunopassConfig.poolId }}</span>
           </div>
 
           <div v-if="!ypStatus?.connected" class="rounded-[var(--radius-inner-in-xl-p4)] border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-300">
-            当前未连接 YunoPass 池级管理接口，无法直接编辑此区域。请配置 <span class="font-mono">YUNOPASS_CLIENT_SECRET</span> 并在 YunoPass 开启 <span class="font-mono">allow_user_admin: true</span>。
+            现在还没连上 YunoPass，先去「后端设置 → YunoPass 接入」配好密钥再编辑这里。
           </div>
 
-          <!-- 已绑定 YunoPass 账号 -->
           <template v-else-if="editingMember.yunopassId">
-            <div v-if="ypLoadingDetail" class="py-4 text-center text-xs text-muted">正在加载 YunoPass 账号详情…</div>
+            <div v-if="ypLoadingDetail" class="py-4 text-center text-xs text-muted">正在加载账号资料…</div>
             <template v-else>
               <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[var(--radius-inner-in-xl-p4)] bg-surface/60 px-3 py-2 text-[10px] text-faint">
                 <span>UID：<span class="font-mono text-ink">#{{ ypDetail?.uid ?? editingMember.yunopassUid }}</span></span>
                 <span>ID：<span class="font-mono text-ink">{{ editingMember.yunopassId }}</span></span>
                 <span>密码：<span class="text-ink">{{ ypDetail?.has_password ? '已设置' : '未设置' }}</span></span>
                 <span v-if="ypDetail?.connected_apps?.length">
-                  已连接应用：<span class="text-ink">{{ ypDetail.connected_apps.map((a) => a.app_name).join('、') }}</span>
+                  已连应用：<span class="text-ink">{{ ypDetail.connected_apps.map((a) => a.app_name).join('、') }}</span>
                 </span>
               </div>
               <div class="grid gap-3 sm:grid-cols-2">
@@ -1245,33 +1539,32 @@ async function removeMember(memberId: string) {
                   <input v-model="ypEditForm.nickname" type="text" class="field-input py-2 text-xs" />
                 </label>
                 <label class="block sm:col-span-2">
-                  <span class="mb-1 block text-[11px] font-medium text-faint">登录邮箱（保存后同步至 YMTV）</span>
+                  <span class="mb-1 block text-[11px] font-medium text-faint">登录邮箱（保存后会同步回 YMTV）</span>
                   <input v-model="ypEditForm.email" type="email" class="field-input py-2 text-xs" />
                 </label>
                 <label class="block sm:col-span-2">
-                  <span class="mb-1 block text-[11px] font-medium text-faint">重置 YunoPass 登录密码（留空则不修改）</span>
-                  <input v-model="ypEditForm.password" type="password" placeholder="输入 6-72 位新密码，留空保持不变" class="field-input py-2 text-xs" />
+                  <span class="mb-1 block text-[11px] font-medium text-faint">改统一登录密码（留空不改）</span>
+                  <input v-model="ypEditForm.password" type="password" placeholder="6-72 位新密码" class="field-input py-2 text-xs" />
                 </label>
               </div>
               <label class="mt-3 flex items-center gap-2 text-xs text-muted">
                 <input v-model="ypEditForm.emailVerified" type="checkbox" class="rounded border-line" />
-                邮箱已验证（email_verified，同步至 YMTV）
+                标记邮箱已验证
               </label>
               <p v-if="ypError" class="mt-2 text-[11px] text-danger">{{ ypError }}</p>
               <div class="mt-3 flex justify-end">
                 <button type="button" class="btn-primary py-2 text-xs" :disabled="ypSaving" @click="saveBoundYunoPassFields">
-                  {{ ypSaving ? '保存中…' : '保存并同步 YunoPass 账号' }}
+                  {{ ypSaving ? '保存中…' : '保存并同步' }}
                 </button>
               </div>
             </template>
           </template>
 
-          <!-- 未绑定 YunoPass 账号：提供快速创建并绑定 -->
           <template v-else>
-            <p class="mb-3 text-[11px] text-muted">该成员尚未绑定 YunoPass 账号。可直接在此创建并绑定到 <span class="font-mono text-ink">{{ editingMember.name }}</span>。</p>
+            <p class="mb-3 text-[11px] text-muted">这位成员还没绑 YunoPass 账号，可以直接建一个绑上去。</p>
             <div class="grid gap-3 sm:grid-cols-2">
               <label class="block">
-                <span class="mb-1 block text-[11px] font-medium text-faint">用户名（默认学籍号）</span>
+                <span class="mb-1 block text-[11px] font-medium text-faint">用户名（默认用学籍号）</span>
                 <input v-model="ypBindForm.username" type="text" class="field-input py-2 font-mono text-xs" />
               </label>
               <label class="block">
@@ -1280,21 +1573,21 @@ async function removeMember(memberId: string) {
               </label>
               <label class="block sm:col-span-2">
                 <span class="mb-1 block text-[11px] font-medium text-faint">登录邮箱</span>
-                <input v-model="ypBindForm.email" type="email" placeholder="example@domain.com" class="field-input py-2 text-xs" />
+                <input v-model="ypBindForm.email" type="email" placeholder="填常用邮箱" class="field-input py-2 text-xs" />
               </label>
               <label class="block sm:col-span-2">
-                <span class="mb-1 block text-[11px] font-medium text-faint">初始密码（可选，6-72 位）</span>
-                <input v-model="ypBindForm.password" type="password" placeholder="留空则用户可通过邮箱验证码登录" class="field-input py-2 text-xs" />
+                <span class="mb-1 block text-[11px] font-medium text-faint">初始密码（可选）</span>
+                <input v-model="ypBindForm.password" type="password" placeholder="留空也能用邮箱验证码登录" class="field-input py-2 text-xs" />
               </label>
             </div>
             <label class="mt-3 flex items-center gap-2 text-xs text-muted">
               <input v-model="ypBindForm.emailVerified" type="checkbox" class="rounded border-line" />
-              标记邮箱为已验证
+              标记邮箱已验证
             </label>
             <p v-if="ypError" class="mt-2 text-[11px] text-danger">{{ ypError }}</p>
             <div class="mt-3 flex justify-end">
               <button type="button" class="btn-primary py-2 text-xs" :disabled="ypSaving" @click="createAndBindYunoPass">
-                {{ ypSaving ? '创建中…' : '创建并绑定 YunoPass 账号' }}
+                {{ ypSaving ? '创建中…' : '创建并绑定' }}
               </button>
             </div>
           </template>
@@ -1306,7 +1599,7 @@ async function removeMember(memberId: string) {
     <AppModal
       :open="ypUserModalOpen"
       :title="ypUserModalMode === 'create' ? '新增 YunoPass 用户' : `编辑 YunoPass 用户 #${ypTargetUser?.uid ?? ''}`"
-      :description="ypUserModalMode === 'create' ? `将在用户池 ${ypStatus?.poolId || store.yunopassConfig.poolId} 中直接创建账号。` : '修改邮箱或验证状态后将自动同步至已绑定的 YMTV 成员。'"
+      :description="ypUserModalMode === 'create' ? `会直接建在用户池 ${ypStatus?.poolId || store.yunopassConfig.poolId} 里。` : '改完邮箱或验证状态会自动同步给绑定的成员。'"
       width-class="max-w-lg"
       @close="ypUserModalOpen = false"
     >
@@ -1327,47 +1620,47 @@ async function removeMember(memberId: string) {
         </label>
         <label class="block">
           <span class="mb-1 block text-[11px] font-medium text-faint">
-            {{ ypUserModalMode === 'create' ? '初始密码（可选，6-72 位）' : '重置密码（留空则不修改）' }}
+            {{ ypUserModalMode === 'create' ? '初始密码（可选，6-72 位）' : '重置密码（留空不改）' }}
           </span>
           <input v-model="ypStandaloneForm.password" type="password" class="field-input py-2 text-xs" />
         </label>
         <label class="flex items-center gap-2 text-xs text-muted">
           <input v-model="ypStandaloneForm.emailVerified" type="checkbox" class="rounded border-line" />
-          邮箱已验证（email_verified）
+          标记邮箱已验证
         </label>
         <p v-if="ypStandaloneError" class="text-[11px] text-danger">{{ ypStandaloneError }}</p>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" class="btn-secondary py-2 text-xs" @click="ypUserModalOpen = false">取消</button>
           <button type="submit" class="btn-primary py-2 text-xs" :disabled="ypStandaloneSaving">
-            {{ ypStandaloneSaving ? '提交中…' : ypUserModalMode === 'create' ? '创建用户' : '保存修改' }}
+            {{ ypStandaloneSaving ? '提交中…' : ypUserModalMode === 'create' ? '创建' : '保存' }}
           </button>
         </div>
       </form>
     </AppModal>
 
-    <!-- 指定管理员弹窗：支持输入 7 位学籍号直接指定，或从在册台员列表一键指定 / 取消 -->
+    <!-- 指定管理员弹窗 -->
     <AppModal
       :open="assignModalOpen"
       title="指定管理员"
-      description="将已注册且审核通过的在册台员指定为超级管理员，共享全站运营管理权限。"
+      description="选一位审核通过的成员设为管理员，TA 就能一起管理整个后台。"
       width-class="max-w-xl"
       @close="assignModalOpen = false"
     >
       <div class="space-y-6">
         <form class="rounded-[var(--radius-md)] border border-line/70 bg-canvas p-4" @submit.prevent="submitAssignByStudentId">
-          <p class="text-[12px] font-semibold text-ink">按学籍号快速指定</p>
+          <p class="text-[12px] font-semibold text-ink">按学籍号指定</p>
           <div class="mt-2 flex flex-col gap-2 sm:flex-row">
             <input
               v-model="assignStudentId"
               type="text"
               inputmode="numeric"
               maxlength="7"
-              placeholder="输入 7 位数字学籍号（如 2025227）"
+              placeholder="输入 7 位学籍号（比如 2025227）"
               class="field-input flex-1 font-mono"
               @input="assignError = ''"
             />
             <button type="submit" class="btn-primary w-full shrink-0 justify-center sm:w-auto" :disabled="busy || !assignStudentId.trim()">
-              立即指定
+              设为管理员
             </button>
           </div>
           <p v-if="assignError" class="mt-2 text-[12px] text-danger">{{ assignError }}</p>
@@ -1379,17 +1672,13 @@ async function removeMember(memberId: string) {
             <span class="tabular-nums text-faint">{{ adminMembers.length }} 位</span>
           </div>
           <div class="space-y-2">
-            <div
-              v-for="admin in adminMembers"
-              :key="admin.id"
-              class="flex items-center justify-between gap-3 rounded-[var(--radius-inner-in-xl-p4)] bg-canvas p-3"
-            >
+            <div v-for="admin in adminMembers" :key="admin.id" class="flex items-center justify-between gap-3 rounded-[var(--radius-inner-in-xl-p4)] bg-canvas p-3">
               <div class="flex min-w-0 items-center gap-3">
                 <AvatarBadge :member="admin" :size="32" />
                 <div class="min-w-0">
                   <p class="truncate text-[13px] font-semibold text-ink">
                     {{ admin.name }}
-                    <span v-if="admin.id === store.currentUser?.id" class="ml-1 text-[11px] font-normal text-faint">（当前账号）</span>
+                    <span v-if="admin.id === store.currentUser?.id" class="ml-1 text-[11px] font-normal text-faint">（你）</span>
                   </p>
                   <p class="font-mono text-[11px] text-faint">{{ admin.studentId }} · {{ admin.cohort }} 届 · {{ admin.direction }}</p>
                 </div>
@@ -1403,27 +1692,23 @@ async function removeMember(memberId: string) {
               >
                 取消管理员
               </button>
-              <span v-else class="text-[11px] text-faint">受保护</span>
+              <span v-else class="text-[11px] text-faint">不能取消</span>
             </div>
           </div>
         </div>
 
         <div>
           <div class="mb-2 flex flex-col gap-2 text-[12px] sm:flex-row sm:items-center sm:justify-between">
-            <h3 class="font-semibold text-ink">从在册台员中选择</h3>
+            <h3 class="font-semibold text-ink">从成员列表里挑</h3>
             <input
               v-model="assignSearch"
               type="search"
-              placeholder="筛选姓名或学籍号"
+              placeholder="搜姓名或学籍号"
               class="h-8 w-full rounded-full border border-line bg-surface px-3 text-[12px] text-ink placeholder:text-faint focus:border-pujiang focus:outline-none sm:w-44"
             />
           </div>
           <div v-if="candidateMembers.length > 0" class="max-h-56 space-y-2 overflow-y-auto pr-1">
-            <div
-              v-for="member in candidateMembers"
-              :key="member.id"
-              class="flex items-center justify-between gap-3 rounded-[var(--radius-inner-in-xl-p4)] border border-line/60 bg-surface p-3"
-            >
+            <div v-for="member in candidateMembers" :key="member.id" class="flex items-center justify-between gap-3 rounded-[var(--radius-inner-in-xl-p4)] border border-line/60 bg-surface p-3">
               <div class="flex min-w-0 items-center gap-3">
                 <AvatarBadge :member="member" :size="32" />
                 <div class="min-w-0">
@@ -1431,18 +1716,13 @@ async function removeMember(memberId: string) {
                   <p class="font-mono text-[11px] text-faint">{{ member.studentId }} · {{ member.cohort }} 届 · {{ member.direction }}</p>
                 </div>
               </div>
-              <button
-                type="button"
-                class="btn-primary min-h-[32px] px-3 text-[12px]"
-                :disabled="busy"
-                @click="changeRole(member.id, 'super_admin')"
-              >
+              <button type="button" class="btn-primary min-h-[32px] px-3 text-[12px]" :disabled="busy" @click="changeRole(member.id, 'super_admin')">
                 设为管理员
               </button>
             </div>
           </div>
           <p v-else class="rounded-[var(--radius-inner-in-xl-p4)] bg-canvas py-6 text-center text-[12px] text-faint">
-            {{ assignSearch.trim() ? '没有匹配的普通台员' : '暂无其他可指定的在册台员' }}
+            {{ assignSearch.trim() ? '没找到匹配的成员' : '暂时没有其他成员可以设为管理员' }}
           </p>
         </div>
       </div>

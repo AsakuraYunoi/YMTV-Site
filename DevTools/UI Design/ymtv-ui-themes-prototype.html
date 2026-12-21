@@ -1,0 +1,1626 @@
+<!doctype html>
+<html lang="zh-CN" data-layout="original" data-mode="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>YMTV 论坛布局与交互对比原型 · 同风格四版</title>
+  <style>
+    /* =========================================================================
+       严格沿用 frontend/src/index.css 设计系统：
+       #FFFFFF / #F2F2F7 / #E5E5EA / #1D1D1F / #0071EC / 同心圆角
+       四版共用完全相同的内容与配色，仅改变【元素排列方式 / 信息结构 / 交互路径 / 动效】
+       ========================================================================= */
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --bg-base: #FFFFFF;
+      --surface: #FFFFFF;
+      --canvas: #F2F2F7;
+      --mist: #E5E5EA;
+      --ink: #1D1D1F;
+      --muted: #3C3C43;
+      --faint: #5A5A60;
+      --line: #D1D1D6;
+      --line-soft: rgba(209, 209, 214, 0.65);
+      --accent: #0071EC;
+      --accent-hover: #0062CE;
+      --accent-soft: rgba(0, 113, 236, 0.1);
+      --danger: #D70015;
+      --like: #FF2D55;
+      --ok: #156F3C;
+      --warn-bg: #FFFBEB;
+      --warn-border: rgba(245, 158, 11, 0.45);
+      --warn-ink: #78350F;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-xl: 24px;
+      --radius-pill: 9999px;
+      --ease: cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    [data-mode="dark"] {
+      --bg-base: #000000;
+      --surface: #1C1C1E;
+      --canvas: #121214;
+      --mist: #2C2C2E;
+      --ink: #F5F5F7;
+      --muted: #D1D1D6;
+      --faint: #98989D;
+      --line: #38383A;
+      --line-soft: rgba(56, 56, 58, 0.85);
+      --accent: #0A84FF;
+      --accent-hover: #409CFF;
+      --accent-soft: rgba(10, 132, 255, 0.16);
+      --danger: #FF453A;
+      --ok: #30D158;
+      --warn-bg: rgba(120, 53, 15, 0.24);
+      --warn-border: rgba(180, 83, 9, 0.55);
+      --warn-ink: #FCD34D;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      background: var(--canvas);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { border: none; background: transparent; padding: 0; cursor: pointer; }
+    a { text-decoration: none; color: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+      width: 100%;
+    }
+    @media (max-width: 640px) {
+      .shell { padding: 0 16px; }
+    }
+
+    /* =========================================================================
+       共用 48px 顶栏（严格保持原版 YMTV 设计）
+       ========================================================================= */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--bg-base);
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .header-inner {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--ink);
+      color: var(--surface);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .top-pill {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      color: var(--muted);
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+    .top-pill:hover { background: var(--canvas); color: var(--ink); }
+    .top-pill.active { background: var(--canvas); color: var(--ink); font-weight: 600; }
+    .header-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    /* Buttons */
+    .btn-primary {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: var(--radius-pill);
+      background: var(--accent);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background-color 160ms ease, transform 150ms var(--ease);
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:active { transform: scale(0.97); }
+    .btn-sm { height: 32px; padding: 0 14px; font-size: 12px; }
+    .btn-outline-blue {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      transition: all 160ms ease;
+    }
+    .btn-outline-blue:hover { background: var(--accent); color: #fff; }
+    .btn-secondary {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: border-color 160ms ease, background-color 160ms ease;
+    }
+    .btn-secondary:hover { background: var(--canvas); border-color: var(--faint); }
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+    }
+    .icon-btn:hover { background: var(--canvas); color: var(--ink); }
+    .avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--mist);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* 顶部轻提示：一键切换四版对比 */
+    .compare-strip {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line-soft);
+      padding: 8px 0;
+    }
+    .compare-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--faint);
+    }
+    .layout-switch {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: var(--radius-pill);
+      background: var(--canvas);
+      gap: 2px;
+      overflow-x: auto;
+      max-width: 100%;
+    }
+    .layout-btn {
+      height: 26px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--faint);
+      white-space: nowrap;
+      transition: all 180ms var(--ease);
+    }
+    .layout-btn:hover { color: var(--ink); }
+    .layout-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    /* 共用视觉占位缩略图（低饱和原版气质） */
+    .tone-a { background: linear-gradient(155deg, #d7dde8, #8e9aaf); }
+    .tone-b { background: linear-gradient(155deg, #e5d4d8, #9c7b86); }
+    .tone-c { background: linear-gradient(155deg, #d3dedc, #6e8784); }
+    .tone-d { background: linear-gradient(155deg, #dcd9e6, #7a7494); }
+    .tone-e { background: linear-gradient(155deg, #e6dfd5, #9a8c78); }
+    .tone-f { background: linear-gradient(155deg, #d0d3d8, #4b5059); }
+    [data-mode="dark"] .tone-a { background: linear-gradient(155deg, #2d3648, #191f2a); }
+    [data-mode="dark"] .tone-b { background: linear-gradient(155deg, #422e36, #21161b); }
+    [data-mode="dark"] .tone-c { background: linear-gradient(155deg, #263836, #141f1e); }
+    [data-mode="dark"] .tone-d { background: linear-gradient(155deg, #322d46, #1b1826); }
+    [data-mode="dark"] .tone-e { background: linear-gradient(155deg, #3c352c, #1e1a15); }
+    [data-mode="dark"] .tone-f { background: linear-gradient(155deg, #2e3138, #141518); }
+
+    .live-pill {
+      position: absolute;
+      left: 6px;
+      top: 6px;
+      z-index: 2;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: var(--radius-pill);
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .live-pill.playing { background: var(--accent); }
+    .media-chip {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+    }
+    .thumb-art {
+      width: 100%;
+      height: 100%;
+      transition: transform 320ms var(--ease);
+    }
+    .live-playing .thumb-art { animation: liveMotion 1.8s ease-in-out infinite alternate; }
+    @keyframes liveMotion {
+      from { transform: scale(1.02); }
+      to { transform: scale(1.09); }
+    }
+
+    .tag-pill {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: var(--radius-pill);
+      background: var(--canvas);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 500;
+    }
+    .like-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      color: var(--faint);
+      font-variant-numeric: tabular-nums;
+      transition: background-color 150ms ease, color 150ms ease, transform 160ms var(--ease);
+    }
+    .like-btn:hover { background: var(--canvas); color: var(--like); }
+    .like-btn:active { transform: scale(0.88); }
+    .like-btn.liked { color: var(--like); font-weight: 500; }
+
+    /* Shared Search Input */
+    .search-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 12px 0 32px;
+      border: none;
+      border-radius: 8px;
+      background: var(--canvas);
+      font-size: 13px;
+    }
+    .search-input:focus { background: var(--surface); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+    .search-box { position: relative; }
+    .search-box svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--faint);
+      pointer-events: none;
+    }
+
+    /* Main Workspace Padding */
+    .workspace {
+      padding: 0 0 96px;
+      min-height: 75vh;
+    }
+
+    /* =========================================================================
+       版本 0：原版（Baseline）— 还原现网 SharePage 纵向结构
+       ========================================================================= */
+    .orig-hero {
+      background: var(--bg-base);
+      padding: 40px 0 26px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .orig-hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .orig-hero h1 { margin: 0; font-size: 38px; letter-spacing: -0.03em; font-weight: 600; }
+    .orig-hero p { margin: 8px 0 0; font-size: 16px; color: var(--faint); }
+    .orig-boards { display: flex; gap: 8px; margin-top: 24px; overflow-x: auto; scrollbar-width: none; }
+    .board-chip {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
+      background: var(--canvas);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .board-chip.active { background: var(--ink); color: var(--surface); }
+    .orig-body { padding-top: 24px; }
+    .orig-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px;
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+    }
+    .orig-loan {
+      margin-top: 16px;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--warn-border);
+      background: var(--surface);
+      overflow: hidden;
+    }
+    .orig-loan-head {
+      padding: 10px 16px;
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .orig-loan-row {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      border-top: 1px solid var(--line-soft);
+    }
+    .orig-list { margin-top: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .orig-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px;
+      border-radius: var(--radius-xl);
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+    }
+    .orig-thumb {
+      position: relative;
+      width: 132px;
+      height: 88px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    /* =========================================================================
+       版本 1：双栏工作台（Sidebar + Feed）— 左侧常驻筛选与借出栏，首屏直达帖子
+       ========================================================================= */
+    .wb-grid {
+      padding-top: 24px;
+      display: grid;
+      grid-template-columns: 232px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .wb-sidebar {
+      position: sticky;
+      top: 108px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .wb-card {
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      padding: 12px;
+    }
+    .wb-nav-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--faint);
+      padding: 4px 10px 6px;
+    }
+    .wb-nav-btn {
+      width: 100%;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--muted);
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+    .wb-nav-btn:hover { background: var(--canvas); color: var(--ink); }
+    .wb-nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .wb-count { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .wb-nav-btn.active .wb-count { color: var(--accent); }
+
+    .wb-main-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .wb-main-head h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+    .wb-feed {
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .wb-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      transition: background-color 150ms ease;
+    }
+    .wb-row:last-child { border-bottom: none; }
+    .wb-row:hover { background: var(--canvas); }
+    .wb-thumb {
+      position: relative;
+      width: 96px;
+      height: 64px;
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .wb-stats {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      flex-shrink: 0;
+      min-width: 72px;
+      font-size: 12px;
+      color: var(--faint);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* =========================================================================
+       版本 2：分栏阅读器（Master–Detail）— 左列表滚览 + 右侧实时全文阅读与回复
+       ========================================================================= */
+    .md-wrap {
+      padding-top: 20px;
+    }
+    .md-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .md-shell {
+      display: grid;
+      grid-template-columns: 340px minmax(0, 1fr);
+      height: calc(100vh - 178px);
+      min-height: 540px;
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .md-list-pane {
+      border-right: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .md-list-head {
+      padding: 12px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .md-list-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px;
+    }
+    .md-item {
+      width: 100%;
+      text-align: left;
+      padding: 11px 12px;
+      border-radius: 10px;
+      margin-bottom: 2px;
+      transition: background-color 150ms ease;
+    }
+    .md-item:hover { background: var(--canvas); }
+    .md-item.active {
+      background: var(--accent-soft);
+    }
+    .md-item-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      line-height: 1.38;
+      color: var(--ink);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .md-item.active .md-item-title { color: var(--accent); }
+    .md-item-meta {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--faint);
+    }
+    .md-detail-pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 24px 28px;
+    }
+    .md-media {
+      position: relative;
+      height: 240px;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      margin: 16px 0;
+      flex-shrink: 0;
+    }
+    .md-reply-box {
+      margin-top: auto;
+      padding-top: 16px;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      gap: 8px;
+    }
+    .md-reply-input {
+      flex: 1;
+      height: 36px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--canvas);
+      font-size: 13px;
+    }
+    .md-reply-input:focus { background: var(--surface); outline: none; border-color: var(--accent); }
+
+    /* =========================================================================
+       版本 3：焦点速览流（Card Grid + Slide-Over Drawer）— 轻头栏 + 双列图文 + 侧边抽屉速览
+       ========================================================================= */
+    .fk-wrap { padding-top: 20px; }
+    .fk-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-lg);
+      margin-bottom: 14px;
+    }
+    .fk-ticker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .fk-ticker-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .fk-ticker-pill.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-ink);
+    }
+    .fk-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .fk-card {
+      background: var(--surface);
+      border: 1px solid var(--line-soft);
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 220ms var(--ease), border-color 180ms ease;
+    }
+    .fk-card:hover { transform: translateY(-2px); border-color: var(--line); }
+    .fk-cover {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+    }
+    .fk-card-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+    }
+    .fk-card-foot {
+      margin-top: auto;
+      padding-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--faint);
+    }
+
+    /* Slide-over Preview Drawer (版本 3 专属核心交互) */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.32);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms ease;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 101;
+      width: min(460px, 100vw);
+      background: var(--surface);
+      border-left: 1px solid var(--line);
+      box-shadow: -12px 0 40px rgba(0, 0, 0, 0.14);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 260ms var(--ease);
+      overflow-y: auto;
+    }
+    .drawer-panel.open { transform: translateX(0); }
+
+    /* =========================================================================
+       右下角悬浮球「站内助手」
+       ========================================================================= */
+    .fab-wrap {
+      position: fixed;
+      right: max(20px, env(safe-area-inset-right));
+      bottom: max(20px, env(safe-area-inset-bottom));
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    .fab-btn {
+      height: 44px;
+      padding: 0 16px 0 12px;
+      border-radius: var(--radius-pill);
+      background: var(--ink);
+      color: var(--surface);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 180ms var(--ease);
+    }
+    .fab-btn:hover { transform: translateY(-2px); }
+    .fab-dot {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+    }
+    .assistant-panel {
+      width: min(360px, calc(100vw - 32px));
+      max-height: 74dvh;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-xl);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+      transform-origin: bottom right;
+      opacity: 0;
+      transform: translateY(10px) scale(0.96);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 220ms var(--ease);
+    }
+    .assistant-panel.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .panel-head {
+      padding: 14px 16px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .panel-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+    .panel-head p { margin: 2px 0 0; font-size: 11.5px; color: var(--faint); }
+    .panel-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      margin: 10px 14px 0;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--canvas);
+      gap: 2px;
+    }
+    .panel-tab {
+      height: 28px;
+      border-radius: 7px;
+      font-size: 12px;
+      color: var(--faint);
+      font-weight: 500;
+    }
+    .panel-tab.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+    .panel-body { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .variant-opt {
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line-soft);
+      background: var(--canvas);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .variant-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .variant-opt strong { display: block; font-size: 13px; }
+    .variant-opt span { display: block; font-size: 11.5px; color: var(--faint); margin-top: 2px; line-height: 1.4; }
+    .check-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1.5px solid var(--line);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      color: transparent;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .variant-opt.selected .check-dot { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .toggle-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--canvas);
+      border: 1px solid var(--line-soft);
+    }
+    .toggle-row strong { display: block; font-size: 12.5px; }
+    .toggle-row span { display: block; font-size: 11px; color: var(--faint); margin-top: 2px; }
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--line);
+      flex-shrink: 0;
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 180ms var(--ease);
+    }
+    .switch.on { background: var(--accent); }
+    .switch.on::after { transform: translateX(16px); }
+
+    .field {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 13px;
+    }
+    .field:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+
+    /* Modal & Toast */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(0, 0, 0, 0.45);
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+    }
+    .overlay.open { opacity: 1; pointer-events: auto; }
+    .modal-panel {
+      width: min(440px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-xl);
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+    }
+    .toast-stack {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 150;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .toast {
+      padding: 9px 16px;
+      border-radius: var(--radius-pill);
+      background: #1D1D1F;
+      color: #fff;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+      animation: toastIn 200ms var(--ease);
+    }
+    [data-mode="dark"] .toast { background: #2C2C2E; border: 1px solid rgba(255, 255, 255, 0.14); }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+    .hidden { display: none !important; }
+    .muted-12 { font-size: 12px; color: var(--faint); line-height: 1.5; }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .wb-grid { grid-template-columns: 1fr; }
+      .wb-sidebar { position: static; }
+      .md-shell { grid-template-columns: 1fr; height: auto; }
+      .md-list-pane { border-right: none; border-bottom: 1px solid var(--line-soft); max-height: 280px; }
+      .fk-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .top-nav { display: none; }
+      .orig-thumb, .wb-thumb { display: none; }
+      .orig-hero h1 { font-size: 30px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 共用 48px 顶栏 -->
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a href="#" class="brand">
+        <span class="brand-mark">YM</span>
+        <span>YMTV</span>
+      </a>
+      <nav class="top-nav" aria-label="全局导航">
+        <span class="top-pill">首页</span>
+        <span class="top-pill active">交流论坛</span>
+        <span class="top-pill">活动进程</span>
+        <span class="top-pill">器材借用</span>
+      </nav>
+      <div class="header-right">
+        <button class="btn-primary btn-sm" id="topPostBtn">发帖</button>
+        <button class="icon-btn" id="modeToggleBtn" aria-label="切换深浅色" title="切换深浅色">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="modeIcon">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+        <span class="avatar">林</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 顶部快速切换四版对比条 -->
+  <div class="compare-strip">
+    <div class="shell compare-inner">
+      <span>同内容 · 同设计风格，仅切换 <strong>元素排列与交互体验</strong>：</span>
+      <div class="layout-switch" role="tablist" aria-label="布局对比">
+        <button class="layout-btn active" data-set-layout="original">原版（现网）</button>
+        <button class="layout-btn" data-set-layout="workbench">方案 1 · 双栏工作台</button>
+        <button class="layout-btn" data-set-layout="split">方案 2 · 分栏阅读器</button>
+        <button class="layout-btn" data-set-layout="focus">方案 3 · 焦点速览流</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 主内容区（根据 layout 动态渲染四套完全不同的元素排列） -->
+  <main class="workspace" id="workspace"></main>
+
+  <!-- 右下角悬浮球：站内助手 -->
+  <div class="fab-wrap">
+    <div class="assistant-panel" id="assistantPanel" role="dialog" aria-label="站内助手">
+      <div class="panel-head">
+        <div>
+          <h3>站内助手 · 内测版</h3>
+          <p>保留原版风格，对比 4 套元素排列与交互</p>
+        </div>
+        <button class="icon-btn" id="closeFabBtn" aria-label="关闭" style="width:28px;height:28px;">×</button>
+      </div>
+      <div class="panel-tabs">
+        <button class="panel-tab active" data-ptab="layouts">切换布局</button>
+        <button class="panel-tab" data-ptab="beta">参与内测</button>
+        <button class="panel-tab" data-ptab="feedback">发送反馈</button>
+      </div>
+      <div class="panel-body">
+        <div id="ptab-layouts" style="display:flex;flex-direction:column;gap:8px;">
+          <button class="variant-opt selected" data-set-layout="original">
+            <div><strong>原版（现网）</strong><span>白底大标题 + 横向板块胶囊 + 置顶大公告 + 单列卡片。</span></div>
+            <span class="check-dot">✓</span>
+          </button>
+          <button class="variant-opt" data-set-layout="workbench">
+            <div><strong>方案 1 · 双栏工作台</strong><span>左栏常驻板块/排序/借出状态，右栏紧凑列表，首屏直达内容。</span></div>
+            <span class="check-dot">✓</span>
+          </button>
+          <button class="variant-opt" data-set-layout="split">
+            <div><strong>方案 2 · 分栏阅读器</strong><span>左列表滚览 + 右侧常驻全文与快速回复框，切帖零跳转。</span></div>
+            <span class="check-dot">✓</span>
+          </button>
+          <button class="variant-opt" data-set-layout="focus">
+            <div><strong>方案 3 · 焦点速览流</strong><span>精简顶条 + 顶部动态胶囊 + 双列图文卡 + 右侧滑出速览抽屉。</span></div>
+            <span class="check-dot">✓</span>
+          </button>
+          <div style="margin-top:4px;padding-top:10px;border-top:1px solid var(--line-soft);display:flex;justify-content:space-between;align-items:center;">
+            <span class="muted-12">当前首选：<strong id="votedText" style="color:var(--ink);">未投票</strong></span>
+            <button class="btn-secondary" id="voteBtn">投当前方案</button>
+          </div>
+        </div>
+
+        <div id="ptab-beta" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="toggle-row">
+            <div><strong>非阻塞确认浮层</strong><span>用自定义 Modal 替代原生 confirm</span></div>
+            <button class="switch on" data-beta="customConfirm" aria-label="切换自定义确认浮层"></button>
+          </div>
+          <div class="toggle-row">
+            <div><strong>实况按钮与跳转分离</strong><span>点左上角「◎ 实况」不误触打开帖子</span></div>
+            <button class="switch on" data-beta="splitLive" aria-label="切换实况分离"></button>
+          </div>
+          <button class="btn-secondary" id="testConfirmBtn" style="width:100%;">演示：归还器材确认弹窗</button>
+        </div>
+
+        <form id="ptab-feedback" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <select class="field" id="fbTarget">
+            <option value="原版（现网）">原版（现网）</option>
+            <option value="方案 1 · 双栏工作台">方案 1 · 双栏工作台</option>
+            <option value="方案 2 · 分栏阅读器">方案 2 · 分栏阅读器</option>
+            <option value="方案 3 · 焦点速览流">方案 3 · 焦点速览流</option>
+          </select>
+          <textarea class="field" id="fbInput" rows="3" placeholder="说说你更喜欢哪种排列方式，或者哪一步操作更顺手…"></textarea>
+          <button type="submit" class="btn-primary" style="width:100%;">提交反馈</button>
+          <div id="fbList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </form>
+      </div>
+    </div>
+
+    <button class="fab-btn" id="fabBtn" aria-expanded="false" aria-controls="assistantPanel">
+      <span class="fab-dot">✦</span>
+      <span>站内助手</span>
+    </button>
+  </div>
+
+  <!-- 方案 3 右侧滑出速览抽屉 -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer-panel" id="drawerPanel" aria-label="帖子速览抽屉">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+      <div>
+        <span class="tag-pill" id="dwTag">成片展映</span>
+        <h2 id="dwTitle" style="margin:10px 0 4px;font-size:20px;line-height:1.3;"></h2>
+        <p class="muted-12" id="dwMeta" style="margin:0;"></p>
+      </div>
+      <button class="icon-btn" id="closeDrawerBtn" aria-label="关闭抽屉">×</button>
+    </div>
+    <div id="dwMedia" style="height:200px;border-radius:12px;overflow:hidden;margin:16px 0;flex-shrink:0;"></div>
+    <p id="dwBody" style="margin:0;font-size:14px;line-height:1.7;color:var(--muted);"></p>
+    <div style="margin-top:auto;padding-top:16px;border-top:1px solid var(--line-soft);display:flex;gap:8px;">
+      <input class="md-reply-input" id="dwReplyInput" placeholder="快捷回复这条主题…" />
+      <button class="btn-primary btn-sm" id="dwReplySend">发送</button>
+    </div>
+  </aside>
+
+  <!-- 确认弹窗（替代 window.confirm） -->
+  <div class="overlay" id="confirmOverlay" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <h3 style="margin:0 0 8px;font-size:17px;">确认归还器材</h3>
+      <p class="muted-12" style="margin:0;">将「Sony FX3 · YMTV-CAM-02」标记为已归还入库，并撤下置顶公告。</p>
+      <div style="margin-top:18px;display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn-secondary" data-close="confirmOverlay">取消</button>
+        <button class="btn-primary btn-sm" id="confirmOkBtn">确认归还</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+  <script>
+    const LAYOUT_NAMES = {
+      original: '原版（现网）',
+      workbench: '方案 1 · 双栏工作台',
+      split: '方案 2 · 分栏阅读器',
+      focus: '方案 3 · 焦点速览流'
+    };
+
+    const BOARDS = ['全部', '成片展映', '活动筹备', '技术交流', '器材讨论'];
+
+    // 四版完全共用这一份内容数据
+    const POSTS = [
+      { id: 'p1', board: '成片展映', category: '校运会', title: '2026 秋季运动会开幕式混剪：FX3 + 70-200 现场直出', excerpt: '第一次尝试全流程 S-Log3 机内套 LUT，踩点剪了 90 秒开幕式燃剪，附完整调色参数和机位分布。', author: '林远', time: '2026-12-21 14:20', media: 'video', chip: '视频', tone: 'tone-a', likes: 48, comments: 12 },
+      { id: 'p2', board: '成片展映', category: '校园风景', title: '雨后教学楼天台的晚霞（实况照片，可点实况试播）', excerpt: '下完雷阵雨突然放晴，云层移动特别戏剧性，顺手抓拍了两张 Live Photo，留个纪念。', author: '周屿', time: '2026-12-21 12:05', media: 'live', chip: '', tone: 'tone-b', likes: 63, comments: 9 },
+      { id: 'p3', board: '技术交流', category: '后期调色', title: 'DaVinci Resolve 校园夜景降噪实测：省内存又不糊边', excerpt: '整理了台内剪辑机（16GB 内存）最稳的一套降噪与节点顺序，导成片速度提升将近一倍。', author: '陈墨', time: '2026-12-20 21:40', media: 'image', chip: '3 图', tone: 'tone-c', likes: 34, comments: 16 },
+      { id: 'p4', board: '活动筹备', category: '元旦晚会', title: '元旦晚会多机位排班表初稿与无线图传频道分配', excerpt: '主舞台三机位 + 后台花絮机动位，麻烦各位导演组同学今晚确认一下自己的拷卡卡号。', author: '沈知意', time: '2026-12-20 18:10', media: 'image', chip: '2 图', tone: 'tone-d', likes: 27, comments: 19 },
+      { id: 'p5', board: '器材讨论', category: '音频收音', title: '操场风大怎么收人声？防风毛衣和领夹麦麦位心得', excerpt: '对比了三组室外采访音频，把领夹麦藏在衣领内侧加胶带防摩擦效果出乎意料。', author: '顾北', time: '2026-12-19 16:30', media: 'text', chip: '', tone: 'tone-e', likes: 21, comments: 8 },
+      { id: 'p6', board: '成片展映', category: '纪录短片', title: '《晚自习后的走廊》：五分钟黑白光影短片', excerpt: '用一台老定焦拍了三天晚九点四十之后的校园细节，感谢每位配合出镜的同学。', author: '陆安', time: '2026-12-18 22:15', media: 'video', chip: '视频', tone: 'tone-f', likes: 82, comments: 24 }
+    ];
+
+    const LOAN = { borrower: '林远', gear: 'Sony FX3', code: 'YMTV-CAM-02', purpose: '校运会开幕式机位拍摄', due: '2026-12-23' };
+
+    const state = {
+      layout: 'original',
+      mode: 'light',
+      board: '全部',
+      q: '',
+      liked: new Set(['p2']),
+      selectedId: 'p1',
+      voted: '',
+      customConfirm: true,
+      splitLive: true,
+      feedbacks: []
+    };
+
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+    function showToast(msg) {
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = msg;
+      $('#toastStack').appendChild(el);
+      setTimeout(() => {
+        el.style.transition = 'opacity 180ms ease';
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 200);
+      }, 2200);
+    }
+
+    function filteredPosts() {
+      const q = state.q.trim().toLowerCase();
+      return POSTS.filter((p) => {
+        const okBoard = state.board === '全部' || p.board === state.board;
+        const okQ = !q || p.title.toLowerCase().includes(q) || p.author.toLowerCase().includes(q) || p.excerpt.toLowerCase().includes(q);
+        return okBoard && okQ;
+      });
+    }
+
+    function likeBtnHtml(p) {
+      const liked = state.liked.has(p.id);
+      const count = p.likes + (liked ? 1 : 0);
+      return `<button type="button" class="like-btn ${liked ? 'liked' : ''}" data-like="${p.id}" aria-pressed="${liked}">♥ ${count}</button>`;
+    }
+
+    function thumbHtml(p, cls) {
+      return `
+        <div class="${cls}" data-open-post="${p.id}" style="cursor:pointer;">
+          <div class="thumb-art ${p.tone}"></div>
+          ${p.media === 'live' ? `<button type="button" class="live-pill" data-live="${p.id}">◎ 实况</button>` : ''}
+          ${p.chip ? `<span class="media-chip">${p.chip}</span>` : ''}
+        </div>`;
+    }
+
+    function searchBoxHtml() {
+      return `
+        <div class="search-box" style="flex:1;min-width:180px;max-width:340px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input class="search-input" data-search placeholder="搜索标题、正文或作者" value="${state.q.replace(/"/g, '&quot;')}" />
+        </div>`;
+    }
+
+    /* ---------------- 渲染：原版 ---------------- */
+    function renderOriginal(list) {
+      return `
+        <section class="orig-hero">
+          <div class="shell">
+            <div class="orig-hero-top">
+              <div>
+                <h1>交流论坛</h1>
+                <p>成片展映、活动筹备、剪辑调色与台员自由讨论。</p>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                <button class="btn-primary" data-toast-demo="打开发布图文/视频页">图文 / 实况 / 视频</button>
+                <button class="btn-outline-blue" data-toast-demo="打开纯文字发帖页">只发文字</button>
+              </div>
+            </div>
+            <div class="orig-boards">
+              ${BOARDS.map((b) => `<button class="board-chip ${state.board === b ? 'active' : ''}" data-board="${b}">${b === '全部' ? '全部板块' : b}</button>`).join('')}
+            </div>
+          </div>
+        </section>
+
+        <section class="shell orig-body">
+          <div class="orig-toolbar">
+            ${searchBoxHtml()}
+            <span class="muted-12">共 ${list.length} 篇主题</span>
+          </div>
+
+          <div class="orig-loan">
+            <div class="orig-loan-head">
+              <span>置顶 · 器材借出公告（1 件在借）</span>
+              <button style="color:var(--accent);font-size:12px;" data-confirm-demo>归还演示</button>
+            </div>
+            <div class="orig-loan-row">
+              <span class="avatar">${LOAN.borrower[0]}</span>
+              <div>
+                <div><strong>${LOAN.borrower}</strong> 借出了 <strong style="color:var(--accent);">${LOAN.gear}</strong> <span class="muted-12">${LOAN.code}</span></div>
+                <div class="muted-12">用途：${LOAN.purpose} · 预计归还 ${LOAN.due}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="orig-list">
+            ${list.map((p) => `
+              <article class="orig-row">
+                <div style="flex:1;min-width:0;">
+                  <div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--faint);">
+                    <span class="tag-pill">${p.board}</span>
+                    <span>${p.category}</span>
+                  </div>
+                  <button type="button" data-open-post="${p.id}" style="display:block;text-align:left;margin-top:8px;font-size:18px;font-weight:600;line-height:1.35;color:var(--ink);">${p.title}</button>
+                  <p class="muted-12" style="margin:6px 0 0;font-size:13.5px;">${p.excerpt}</p>
+                  <div style="margin-top:12px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--faint);">
+                    <span style="display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:500;"><span class="avatar">${p.author[0]}</span>${p.author}</span>
+                    <span>${p.time}</span>
+                    <span>${p.comments} 回复</span>
+                    ${likeBtnHtml(p)}
+                  </div>
+                </div>
+                ${p.media !== 'text' ? thumbHtml(p, 'orig-thumb') : ''}
+              </article>
+            `).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    /* ---------------- 渲染：方案 1 · 双栏工作台 ---------------- */
+    function renderWorkbench(list) {
+      return `
+        <section class="shell wb-grid">
+          <aside class="wb-sidebar">
+            <div class="wb-card">
+              <div class="wb-nav-label">板块筛选</div>
+              ${BOARDS.map((b) => {
+                const count = b === '全部' ? POSTS.length : POSTS.filter((x) => x.board === b).length;
+                return `<button class="wb-nav-btn ${state.board === b ? 'active' : ''}" data-board="${b}"><span>${b === '全部' ? '全部主题' : b}</span><span class="wb-count">${count}</span></button>`;
+              }).join('')}
+            </div>
+
+            <div class="wb-card">
+              <div class="wb-nav-label">器材在借状态</div>
+              <div style="padding:4px 8px;font-size:12.5px;line-height:1.5;">
+                <div><strong>${LOAN.borrower}</strong> 借出 <strong style="color:var(--accent);">${LOAN.gear}</strong></div>
+                <div class="muted-12">预计 ${LOAN.due} 归还</div>
+                <button class="btn-secondary" style="width:100%;margin-top:8px;" data-confirm-demo>归还确认演示</button>
+              </div>
+            </div>
+          </aside>
+
+          <div>
+            <div class="wb-main-head">
+              <h2>${state.board === '全部' ? '交流论坛' : state.board}</h2>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                ${searchBoxHtml()}
+                <button class="btn-primary btn-sm" data-toast-demo="打开简洁发帖弹窗">+ 发帖</button>
+              </div>
+            </div>
+
+            <div class="wb-feed">
+              ${list.map((p) => `
+                <article class="wb-row">
+                  <div style="flex:1;min-width:0;">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--faint);">
+                      <span class="tag-pill">${p.board}</span>
+                      <span>${p.author}</span>
+                      <span>·</span>
+                      <span>${p.time}</span>
+                    </div>
+                    <button type="button" data-open-post="${p.id}" style="display:block;text-align:left;margin-top:5px;font-size:15.5px;font-weight:600;color:var(--ink);line-height:1.35;">${p.title}</button>
+                    <p class="muted-12" style="margin:4px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.excerpt}</p>
+                  </div>
+                  ${p.media !== 'text' ? thumbHtml(p, 'wb-thumb') : ''}
+                  <div class="wb-stats">
+                    <span>${p.comments} 回复</span>
+                    ${likeBtnHtml(p)}
+                  </div>
+                </article>
+              `).join('')}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    /* ---------------- 渲染：方案 2 · 分栏阅读器 ---------------- */
+    function renderSplit(list) {
+      const current = list.find((x) => x.id === state.selectedId) || list[0] || POSTS[0];
+      state.selectedId = current.id;
+      return `
+        <section class="shell md-wrap">
+          <div class="md-topbar">
+            <div style="display:flex;align-items:center;gap:6px;overflow-x:auto;">
+              ${BOARDS.map((b) => `<button class="board-chip ${state.board === b ? 'active' : ''}" style="height:30px;font-size:12px;" data-board="${b}">${b}</button>`).join('')}
+            </div>
+            <div class="muted-12">在借：<strong>${LOAN.borrower}</strong> · ${LOAN.gear}（${LOAN.due} 还）</div>
+          </div>
+
+          <div class="md-shell">
+            <div class="md-list-pane">
+              <div class="md-list-head">
+                ${searchBoxHtml()}
+              </div>
+              <div class="md-list-scroll">
+                ${list.map((p) => `
+                  <button type="button" class="md-item ${p.id === current.id ? 'active' : ''}" data-select-post="${p.id}">
+                    <div class="md-item-title">${p.title}</div>
+                    <div class="md-item-meta">
+                      <span>${p.author} · ${p.board}</span>
+                      <span>${p.comments} 评 · ♥ ${p.likes + (state.liked.has(p.id) ? 1 : 0)}</span>
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <article class="md-detail-pane">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="tag-pill">${current.board}</span>
+                  <span class="muted-12">${current.category}</span>
+                </div>
+                ${likeBtnHtml(current)}
+              </div>
+              <h2 style="margin:12px 0 6px;font-size:24px;line-height:1.3;letter-spacing:-0.02em;">${current.title}</h2>
+              <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--faint);">
+                <span class="avatar">${current.author[0]}</span>
+                <strong style="color:var(--ink);">${current.author}</strong>
+                <span>· ${current.time}</span>
+              </div>
+              ${current.media !== 'text' ? thumbHtml(current, 'md-media') : ''}
+              <p style="margin:0;font-size:15px;line-height:1.75;color:var(--muted);">${current.excerpt}</p>
+              <p class="muted-12" style="margin:12px 0 0;">交互特点：左侧自由滚动切帖，右侧零跳转即时更新内容，下方可直接快速回复。</p>
+
+              <div class="md-reply-box">
+                <input class="md-reply-input" id="splitReplyInput" placeholder="回复「${current.author}」的主题…" />
+                <button class="btn-primary btn-sm" id="splitReplyBtn">发送回复</button>
+              </div>
+            </article>
+          </div>
+        </section>
+      `;
+    }
+
+    /* ---------------- 渲染：方案 3 · 焦点速览流 ---------------- */
+    function renderFocus(list) {
+      return `
+        <section class="shell fk-wrap">
+          <div class="fk-bar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <strong style="font-size:16px;">交流论坛</strong>
+              ${BOARDS.map((b) => `<button class="board-chip ${state.board === b ? 'active' : ''}" style="height:28px;padding:0 11px;font-size:12px;" data-board="${b}">${b}</button>`).join('')}
+            </div>
+            ${searchBoxHtml()}
+          </div>
+
+          <div class="fk-ticker">
+            <button class="fk-ticker-pill warn" data-confirm-demo>在借公告：${LOAN.borrower} 借出 ${LOAN.gear}（${LOAN.due} 归还）</button>
+            <span class="fk-ticker-pill">共 ${list.length} 篇主题 · 点卡片从右侧滑出速览</span>
+          </div>
+
+          <div class="fk-grid">
+            ${list.map((p) => `
+              <article class="fk-card">
+                ${p.media !== 'text' ? thumbHtml(p, 'fk-cover') : `<div class="fk-cover tone-e" data-open-post="${p.id}" style="cursor:pointer;padding:18px;display:flex;align-items:flex-end;font-size:13px;color:var(--ink);">文字讨论</div>`}
+                <div class="fk-card-body">
+                  <div style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--faint);">
+                    <span class="tag-pill">${p.board}</span>
+                    <span>${p.category}</span>
+                  </div>
+                  <button type="button" data-open-post="${p.id}" style="display:block;text-align:left;margin-top:8px;font-size:17px;font-weight:600;line-height:1.35;color:var(--ink);">${p.title}</button>
+                  <div class="fk-card-foot">
+                    <span style="display:inline-flex;align-items:center;gap:6px;color:var(--ink);font-weight:500;"><span class="avatar">${p.author[0]}</span>${p.author}</span>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <button class="btn-secondary" style="height:26px;font-size:11.5px;" data-open-post="${p.id}">速览</button>
+                      ${likeBtnHtml(p)}
+                    </div>
+                  </div>
+                </div>
+              </article>
+            `).join('')}
+          </div>
+        </section>
+      `;
+    }
+
+    function render() {
+      const list = filteredPosts();
+      const ws = $('#workspace');
+      if (state.layout === 'original') ws.innerHTML = renderOriginal(list);
+      else if (state.layout === 'workbench') ws.innerHTML = renderWorkbench(list);
+      else if (state.layout === 'split') ws.innerHTML = renderSplit(list);
+      else ws.innerHTML = renderFocus(list);
+
+      $$('[data-set-layout]').forEach((el) => {
+        const active = el.dataset.setLayout === state.layout;
+        el.classList.toggle('active', active);
+        el.classList.toggle('selected', active);
+      });
+      document.documentElement.setAttribute('data-layout', state.layout);
+      $('#fbTarget').value = LAYOUT_NAMES[state.layout];
+    }
+
+    function openDrawer(postId) {
+      const p = POSTS.find((x) => x.id === postId);
+      if (!p) return;
+      $('#dwTag').textContent = `${p.board} · ${p.category}`;
+      $('#dwTitle').textContent = p.title;
+      $('#dwMeta').textContent = `${p.author} · ${p.time} · ${p.comments} 回复`;
+      $('#dwMedia').innerHTML = p.media !== 'text' ? `<div class="thumb-art ${p.tone}"></div>` : '';
+      $('#dwMedia').style.display = p.media !== 'text' ? 'block' : 'none';
+      $('#dwBody').textContent = `${p.excerpt}（右侧抽屉速览：关闭后主列表滚动位置与筛选条件完全不丢失。）`;
+      $('#drawerBackdrop').classList.add('open');
+      $('#drawerPanel').classList.add('open');
+    }
+
+    function closeDrawer() {
+      $('#drawerBackdrop').classList.remove('open');
+      $('#drawerPanel').classList.remove('open');
+    }
+
+    function triggerConfirm() {
+      if (!state.customConfirm) {
+        if (window.confirm('（原版原生弹窗对比）确认将「Sony FX3」标记为已归还入库吗？')) {
+          showToast('已确认归还');
+        }
+        return;
+      }
+      $('#confirmOverlay').classList.add('open');
+    }
+
+    function toggleFab(force) {
+      const p = $('#assistantPanel');
+      const next = typeof force === 'boolean' ? force : !p.classList.contains('open');
+      p.classList.toggle('open', next);
+      $('#fabBtn').setAttribute('aria-expanded', String(next));
+    }
+
+    document.addEventListener('click', (e) => {
+      const setLayout = e.target.closest('[data-set-layout]');
+      if (setLayout) {
+        state.layout = setLayout.dataset.setLayout;
+        render();
+        showToast(`已切换至：${LAYOUT_NAMES[state.layout]}`);
+        return;
+      }
+
+      const boardBtn = e.target.closest('[data-board]');
+      if (boardBtn) {
+        state.board = boardBtn.dataset.board;
+        render();
+        return;
+      }
+
+      const liveBtn = e.target.closest('[data-live]');
+      if (liveBtn) {
+        e.stopPropagation();
+        if (!state.splitLive) {
+          openDrawer(liveBtn.dataset.live);
+          return;
+        }
+        const host = liveBtn.parentElement;
+        const playing = host.classList.toggle('live-playing');
+        liveBtn.classList.toggle('playing', playing);
+        liveBtn.textContent = playing ? '■ 停止' : '◎ 实况';
+        showToast(playing ? '实况播放中（未误触跳转）' : '已停止实况');
+        return;
+      }
+
+      const likeBtn = e.target.closest('[data-like]');
+      if (likeBtn) {
+        const id = likeBtn.dataset.like;
+        if (state.liked.has(id)) state.liked.delete(id); else state.liked.add(id);
+        render();
+        return;
+      }
+
+      const selPost = e.target.closest('[data-select-post]');
+      if (selPost) {
+        state.selectedId = selPost.dataset.selectPost;
+        render();
+        return;
+      }
+
+      const openPost = e.target.closest('[data-open-post]');
+      if (openPost) {
+        if (state.layout === 'split') {
+          state.selectedId = openPost.dataset.openPost;
+          render();
+        } else {
+          openDrawer(openPost.dataset.openPost);
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-confirm-demo]') || e.target.id === 'testConfirmBtn') return triggerConfirm();
+      if (e.target.closest('[data-toast-demo]')) return showToast(e.target.closest('[data-toast-demo]').dataset.toastDemo);
+
+      const closeId = e.target.closest('[data-close]');
+      if (closeId) return document.getElementById(closeId.dataset.close)?.classList.remove('open');
+
+      const ptab = e.target.closest('[data-ptab]');
+      if (ptab) {
+        $$('[data-ptab]').forEach((t) => t.classList.toggle('active', t === ptab));
+        ['layouts', 'beta', 'feedback'].forEach((n) => {
+          document.getElementById(`ptab-${n}`).classList.toggle('hidden', n !== ptab.dataset.ptab);
+        });
+        return;
+      }
+
+      const betaBtn = e.target.closest('[data-beta]');
+      if (betaBtn) {
+        const k = betaBtn.dataset.beta;
+        state[k] = !state[k];
+        betaBtn.classList.toggle('on', state[k]);
+        showToast(state[k] ? '已开启该项内测特性' : '已关闭该项内测特性');
+        return;
+      }
+
+      if (e.target.id === 'splitReplyBtn') {
+        const v = $('#splitReplyInput')?.value.trim();
+        if (!v) return showToast('请输入回复内容');
+        $('#splitReplyInput').value = '';
+        showToast('已发送快速回复');
+        return;
+      }
+
+      if (e.target.classList.contains('overlay')) e.target.classList.remove('open');
+    });
+
+    document.addEventListener('input', (e) => {
+      if (e.target.matches('[data-search]')) {
+        state.q = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const nextInput = document.querySelector('[data-search]');
+        if (nextInput) { nextInput.focus(); nextInput.setSelectionRange(pos, pos); }
+      }
+    });
+
+    $('#fabBtn').addEventListener('click', () => toggleFab());
+    $('#closeFabBtn').addEventListener('click', () => toggleFab(false));
+    $('#closeDrawerBtn').addEventListener('click', closeDrawer);
+    $('#drawerBackdrop').addEventListener('click', closeDrawer);
+    $('#confirmOkBtn').addEventListener('click', () => {
+      $('#confirmOverlay').classList.remove('open');
+      showToast('已标记为归还入库');
+    });
+    $('#topPostBtn').addEventListener('click', () => showToast('打开发帖编辑弹窗（含草稿自动保存）'));
+    $('#dwReplySend').addEventListener('click', () => {
+      const v = $('#dwReplyInput').value.trim();
+      if (!v) return showToast('请输入回复内容');
+      $('#dwReplyInput').value = '';
+      showToast('已发送快捷回复');
+    });
+    $('#voteBtn').addEventListener('click', () => {
+      state.voted = LAYOUT_NAMES[state.layout];
+      $('#votedText').textContent = state.voted;
+      showToast(`已投票给「${state.voted}」`);
+    });
+    $('#modeToggleBtn').addEventListener('click', () => {
+      state.mode = state.mode === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-mode', state.mode);
+      $('#modeIcon').innerHTML = state.mode === 'dark'
+        ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l1.41 1.41"/>'
+        : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+    });
+    $('#ptab-feedback').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = $('#fbInput').value.trim();
+      if (!text) return showToast('请先写一句反馈');
+      state.feedbacks.unshift({ target: $('#fbTarget').value, text });
+      $('#fbInput').value = '';
+      $('#fbList').innerHTML = state.feedbacks.slice(0, 3).map((f) => `
+        <div style="padding:8px 10px;border-radius:10px;background:var(--canvas);font-size:11.5px;border:1px solid var(--line-soft);">
+          <strong>${f.target}</strong><br/><span style="color:var(--faint);">${f.text}</span>
+        </div>
+      `).join('');
+      showToast('已收到内测反馈');
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        toggleFab(false);
+        closeDrawer();
+        $$('.overlay.open').forEach((el) => el.classList.remove('open'));
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

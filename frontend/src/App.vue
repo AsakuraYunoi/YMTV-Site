@@ -1,10 +1,24 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { useAppStore } from './stores/app'
 import AppToast from './components/AppToast.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import EmailBindModal from './components/EmailBindModal.vue'
 
 const store = useAppStore()
+
+let lastSyncedYunoPassId = ''
+watch(
+  () => [store.currentUser?.yunopassId || '', store.csrfToken || ''] as const,
+  ([ypId, csrf]) => {
+    if (!ypId || !csrf || ypId === lastSyncedYunoPassId) return
+    lastSyncedYunoPassId = ypId
+    void store.syncYunoPassProfile().catch(() => {
+      if (lastSyncedYunoPassId === ypId) lastSyncedYunoPassId = ''
+    })
+  },
+  { immediate: true }
+)
 
 async function retry() {
   try {

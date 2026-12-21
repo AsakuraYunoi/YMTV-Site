@@ -16,7 +16,7 @@ use std::path::Path;
 use axum::{
     extract::DefaultBodyLimit,
     http::{header, HeaderName, HeaderValue, Method, StatusCode},
-    middleware::from_fn,
+    middleware::{from_fn, from_fn_with_state},
     response::{Html, IntoResponse},
     routing::get,
     Router,
@@ -32,14 +32,17 @@ use tower_http::{
 pub use state::AppState;
 
 pub fn create_app(state: AppState, dist_path: &Path) -> Router {
-    let allowed_origins = state.config.allowed_cors_origins();
+    let cors_config = state.config.clone();
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _parts| {
             let Ok(origin_str) = origin.to_str() else {
                 return false;
             };
             let normalized = origin_str.trim().trim_end_matches('/').to_ascii_lowercase();
-            allowed_origins.iter().any(|allowed| allowed == &normalized)
+            cors_config
+                .allowed_cors_origins()
+                .iter()
+                .any(|allowed| allowed == &normalized)
         }))
         .allow_methods([
             Method::GET,
@@ -65,19 +68,25 @@ pub fn create_app(state: AppState, dist_path: &Path) -> Router {
             HeaderValue::from_static("public, max-age=31536000, immutable"),
         ));
 
-    let body_limit_bytes = state.config.storage.max_upload_mb.max(1) * 1024 * 1024;
+    let body_limit_bytes = state.config.get_storage().max_upload_mb.max(1) * 1024 * 1024;
     let dist_index = dist_path.join("index.html");
+
+    let api_limiter = middleware::RateLimiter::new(120, 60);
+    let api_router = handlers::router().layer(from_fn_with_state(
+        api_limiter,
+        middleware::rate_limit_middleware,
+    ));
 
     let base_router = if dist_index.is_file() {
         let static_service = ServeDir::new(dist_path).fallback(ServeFile::new(dist_index));
         Router::new()
-            .nest("/api", handlers::router())
+            .nest("/api", api_router)
             .merge(media_router)
             .fallback_service(static_service)
     } else {
         Router::new()
             .route("/", get(standalone_fallback))
-            .nest("/api", handlers::router())
+            .nest("/api", api_router)
             .merge(media_router)
             .fallback(standalone_fallback)
     };

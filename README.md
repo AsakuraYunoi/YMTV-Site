@@ -26,6 +26,28 @@
   - `Dockerfile` 与 `Dockerfile.local` 已移除 `ffmpeg` 与 `libwebp-tools`，基础镜像仅保留 `ca-certificates`、`tzdata` 与 `curl`。
   - 生产服务器不再需要为后台转码预留额外 CPU / 临时磁盘空间。
 
+## 近期功能更新（2026-12-21）
+
+### 1. 账号体系与 YunoPass 升级
+
+- **身份与学籍号解耦**：仅按 `yunopass_id` 精确匹配已绑定账号，不再通过 `username == student_id` 自动绑定；7 位数字学籍号改由 YMTV 独立保存。
+- **对外昵称与资料核对**：新增 `members.nickname` 与 `members.profile_reviewed` 字段。对未登录访客及游客（`guest`）展示昵称，台员及本人仍可见真实姓名；未核对资料或未绑定真实邮箱的 YunoPass 用户会在首次进入时通过 `EmailBindModal` 完成用户名、昵称、学籍号与邮箱验证（支持 Turnstile 人机验证）。
+- **YunoPass 管理员池管理接口**：后端新增 `/api/admin/yunopass/status` 及 `/api/admin/yunopass/users`（增删改查、本地资料同步与解绑）；同步时使用两阶段事务处理 UID 互换，避免触发 `UNIQUE` 冲突。
+
+### 2. 游客注册、台员申请与多邀请码
+
+- **游客优先注册流程**：新用户通过 YunoPass 注册默认成为 `guest`（游客）。注册页（`RegisterPage.vue`）提供「申请成为台员」勾选项，需填写 7 位学籍号、真实姓名、届数与岗位；已登录游客也可通过 `/api/profile/apply-staff` 提交申请。
+- **多邀请码支持**：注册配置新增 `invite_codes` 数组（兼容旧版单字段 `invite_code`）。申请台员时命中任意预配置邀请码可直接成为 `member`；未填邀请码则保持 `guest` 并进入 `staff_application_status = 'pending'` 审核队列，驳回或审核期间不影响游客正常浏览与互动。
+
+### 3. 帖子对游客可见性控制
+
+- 数据库新增 `notes.is_public` 字段及索引（`backend/migrations/0015_guest_visibility_nickname.sql`），默认 `0`（仅台员可见）。
+- 发帖页（`PublishNotePage.vue`）与帖子编辑弹窗（`NoteDetailPage.vue`）支持勾选「对游客公开」；未登录访客及 `guest` 账号仅返回且仅允许互动 `is_public = 1` 的帖子，访问内部帖子返回 `403`。
+
+### 4. 同风格布局与交互对比原型（内测）
+
+- `DevTools/UI Design/` 新增 `ymtv-ui-themes-prototype.html` 与 `CHANGELOG.md`，在保留现网视觉风格与对照基准的前提下，提供「双栏工作台」「分栏阅读器」「焦点速览流」3 版布局与交互对比方案，并附带内测切换与反馈组件。
+
 ## 目录结构
 
 - `backend/`：Rust Axum 后端服务、SQLite 迁移与接口实现

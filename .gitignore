@@ -20,5 +20,16 @@ data/
 
 # 真实环境配置与密钥（仅提交 *.example* 模板）
 .env
+.env.*
+!.env.example
 config.yaml
+config.yml
 ymtv.toml
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.log
+DevTools/package/.package_config.json
+DevTools/s3_webp/.env*

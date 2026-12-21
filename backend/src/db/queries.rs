@@ -1,99 +1,109 @@
-use std::collections::{HashMap, HashSet};
-use std::{path::Path, str::FromStr, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
-use sqlx::{sqlite::SqliteConnectOptions, QueryBuilder, Sqlite, SqlitePool};
+use rusqlite::{params, params_from_iter, types::Value, Connection, OpenFlags, OptionalExtension};
 
 use crate::{
     auth::AuthUser,
     error::ApiError,
     models::{
-        member_from_row, ActivityDto, ActivityRow, BootstrapDto, CarouselRow, CarouselSlideDto,
-        CommentRow, CrewDto, CrewRow, EquipmentBrand, ForumBoardDef, GearLoanDto, GearLoanRow, MemberDto,
+        member_from_row, ActivityDto, ActivityRow, BootstrapDto, CarouselSlideDto, CommentRow,
+        CrewDto, CrewRow, EquipmentBrand, ForumBoardDef, GearLoanDto, GearLoanRow, MemberDto,
         MemberRow, NoteCommentDto, NoteDetailDto, NoteFullRow, NoteSummaryDto, NoteSummaryRow,
         NotesQuery, NotificationDto, NotificationRow, PaginatedNotesDto, ParticipantRow,
-        PublicMemberProfileDto, RegistrationSettingsDto, StationGearDto, StationGearRow,
-        StorageCardDto, StorageCardRow, YunoPassConfigDto,
+        PublicMemberProfileDto, RegistrationSettingsDto, SiteConfigDto, StationGearDto,
+        StationGearRow, StorageCardDto, StorageCardRow, YunoPassConfigDto,
     },
     seed,
 };
 
-pub struct DbPools {
-    pub write: SqlitePool,
-    pub read: SqlitePool,
+/// 线程安全的 SQLite 连接包装（替代 sqlx::SqlitePool）
+#[derive(Clone)]
+pub struct SqliteDb {
+    conn: Arc<Mutex<Connection>>,
 }
 
-pub async fn connect(database_path: &Path) -> anyhow::Result<DbPools> {
+impl SqliteDb {
+    pub fn new(conn: Connection) -> Self {
+        Self {
+            conn: Arc::new(Mutex::new(conn)),
+        }
+    }
+
+    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+pub fn is_staff_viewer(auth: Option<&AuthUser>) -> bool {
+    matches!(auth.map(|u| u.role.as_str()), Some("member" | "super_admin"))
+}
+
+pub fn display_name_for_viewer(name: &str, nickname: &str, is_staff: bool, is_self: bool) -> String {
+    if is_staff || is_self {
+        name.to_string()
+    } else if !nickname.trim().is_empty() {
+        nickname.trim().to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+pub struct DbPools {
+    pub write: SqliteDb,
+    pub read: SqliteDb,
+}
+
+pub fn connect(database_path: &Path) -> anyhow::Result<DbPools> {
     if let Some(parent) = database_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let mig_options = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}",
-        database_path.display()
-    ))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
-    .foreign_keys(false)
-    .busy_timeout(Duration::from_secs(5));
-    let mig_pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(mig_options)
-        .await?;
-    sqlx::migrate!("./migrations").run(&mig_pool).await?;
-    mig_pool.close().await;
 
-    let write_options = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}",
-        database_path.display()
-    ))?
-    .create_if_missing(true)
-    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-    .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
-    .foreign_keys(true)
-    .busy_timeout(Duration::from_secs(5));
-    let write = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(write_options)
-        .await?;
+    let write_conn = Connection::open(database_path)?;
+    write_conn.busy_timeout(Duration::from_secs(5))?;
+    write_conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;",
+    )?;
+    write_conn.execute_batch(include_str!("schema.sql"))?;
 
-    let read_options = SqliteConnectOptions::from_str(&format!(
-        "sqlite://{}",
-        database_path.display()
-    ))?
-    .read_only(true)
-    .foreign_keys(true)
-    .busy_timeout(Duration::from_secs(5));
-    let read = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(12)
-        .connect_with(read_options)
-        .await?;
+    let read_conn = Connection::open_with_flags(
+        database_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    read_conn.busy_timeout(Duration::from_secs(5))?;
+    read_conn.execute_batch("PRAGMA foreign_keys = ON;")?;
 
-    Ok(DbPools { write, read })
+    Ok(DbPools {
+        write: SqliteDb::new(write_conn),
+        read: SqliteDb::new(read_conn),
+    })
 }
 
-async fn user_note_flags(
-    pool: &SqlitePool,
+fn user_note_flags(
+    pool: &SqliteDb,
     member_id: Option<&str>,
 ) -> Result<(HashSet<String>, HashSet<String>), ApiError> {
     let Some(uid) = member_id else {
         return Ok((HashSet::new(), HashSet::new()));
     };
-    let liked: Vec<(String,)> =
-        sqlx::query_as("SELECT note_id FROM note_likes WHERE member_id = ?")
-            .bind(uid)
-            .fetch_all(pool)
-            .await?;
-    let bookmarked: Vec<(String,)> =
-        sqlx::query_as("SELECT note_id FROM note_bookmarks WHERE member_id = ?")
-            .bind(uid)
-            .fetch_all(pool)
-            .await?;
-    Ok((
-        liked.into_iter().map(|(id,)| id).collect(),
-        bookmarked.into_iter().map(|(id,)| id).collect(),
-    ))
+    let conn = pool.lock();
+    let mut liked_stmt = conn.prepare("SELECT note_id FROM note_likes WHERE member_id = ?")?;
+    let liked = liked_stmt
+        .query_map(params![uid], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<String>>>()?;
+    let mut bm_stmt = conn.prepare("SELECT note_id FROM note_bookmarks WHERE member_id = ?")?;
+    let bookmarked = bm_stmt
+        .query_map(params![uid], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<String>>>()?;
+    Ok((liked, bookmarked))
 }
 
 fn parse_note_media_urls(raw: &str, media_type: &str, media_url: &str) -> Vec<String> {
@@ -133,6 +143,7 @@ fn map_note_summary(
         is_pinned: row.is_pinned != 0,
         is_featured: row.is_featured != 0,
         is_locked: row.is_locked != 0,
+        is_public: row.is_public != 0,
         view_count: row.view_count,
         activity_id: row.activity_id,
         external_video_url: row.external_video_url,
@@ -143,11 +154,12 @@ fn map_note_summary(
     }
 }
 
-pub async fn load_notifications(
-    pool: &SqlitePool,
+pub fn load_notifications(
+    pool: &SqliteDb,
     member_id: &str,
 ) -> Result<Vec<NotificationDto>, ApiError> {
-    let rows: Vec<NotificationRow> = sqlx::query_as(
+    let conn = pool.lock();
+    let mut stmt = conn.prepare(
         "SELECT n.id, n.recipient_id, n.actor_id, n.type, n.note_id,
                 nt.title AS note_title, nt.poster_url AS note_poster,
                 n.comment_id, nc.content AS comment_content, nc.image_url AS comment_image,
@@ -164,10 +176,10 @@ pub async fn load_notifications(
          WHERE n.recipient_id = ?
          ORDER BY n.created_at DESC
          LIMIT 100",
-    )
-    .bind(member_id)
-    .fetch_all(pool)
-    .await?;
+    )?;
+    let rows = stmt
+        .query_map(params![member_id], NotificationRow::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
     Ok(rows
         .into_iter()
@@ -195,8 +207,8 @@ pub async fn load_notifications(
         .collect())
 }
 
-pub async fn load_notes_page(
-    pool: &SqlitePool,
+pub fn load_notes_page(
+    pool: &SqliteDb,
     auth: Option<&AuthUser>,
     query: &NotesQuery,
 ) -> Result<PaginatedNotesDto, ApiError> {
@@ -205,83 +217,88 @@ pub async fn load_notes_page(
     let offset = (page - 1) * page_size;
     let current_uid = auth.map(|u| u.member_id.as_str());
 
-    let mut count_qb: QueryBuilder<Sqlite> =
-        QueryBuilder::new("SELECT COUNT(*) FROM notes n LEFT JOIN members m ON m.id = n.author_id WHERE 1=1");
-    let mut data_qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        "SELECT n.id, n.title, n.excerpt, n.board, n.category, n.media_type, n.media_url, n.media_urls, n.poster_url,
-                n.author_id, n.published_at, n.last_reply_at, n.is_pinned, n.is_featured, n.is_locked,
-                n.view_count, n.activity_id, n.external_video_url,
-                (SELECT COUNT(*) FROM note_likes nl WHERE nl.note_id = n.id) AS like_count,
-                (SELECT COUNT(*) FROM note_comments nc WHERE nc.note_id = n.id) AS comment_count
-         FROM notes n
-         LEFT JOIN members m ON m.id = n.author_id
-         WHERE 1=1",
-    );
+    let mut where_sql = String::from(" WHERE 1=1");
+    let mut bind_values: Vec<Value> = Vec::new();
 
-    if let Some(board) = query.board.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "全部") {
-        count_qb.push(" AND n.board = ").push_bind(board);
-        data_qb.push(" AND n.board = ").push_bind(board);
+    if !is_staff_viewer(auth) {
+        where_sql.push_str(" AND n.is_public = 1");
     }
-    if let Some(cat) = query.category.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "全部") {
-        count_qb.push(" AND n.category = ").push_bind(cat);
-        data_qb.push(" AND n.category = ").push_bind(cat);
+
+    if let Some(board) = query
+        .board
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "全部")
+    {
+        where_sql.push_str(" AND n.board = ?");
+        bind_values.push(Value::Text(board.to_string()));
     }
-    if let Some(author_id) = query.author_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        count_qb.push(" AND n.author_id = ").push_bind(author_id);
-        data_qb.push(" AND n.author_id = ").push_bind(author_id);
+    if let Some(cat) = query
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "全部")
+    {
+        where_sql.push_str(" AND n.category = ?");
+        bind_values.push(Value::Text(cat.to_string()));
     }
-    if let Some(activity_id) = query.activity_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        count_qb.push(" AND n.activity_id = ").push_bind(activity_id);
-        data_qb.push(" AND n.activity_id = ").push_bind(activity_id);
+    if let Some(author_id) = query
+        .author_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        where_sql.push_str(" AND n.author_id = ?");
+        bind_values.push(Value::Text(author_id.to_string()));
+    }
+    if let Some(activity_id) = query
+        .activity_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        where_sql.push_str(" AND n.activity_id = ?");
+        bind_values.push(Value::Text(activity_id.to_string()));
     }
     if query.bookmarked == Some(true) {
         if let Some(uid) = current_uid {
-            count_qb
-                .push(" AND EXISTS (SELECT 1 FROM note_bookmarks nb WHERE nb.note_id = n.id AND nb.member_id = ")
-                .push_bind(uid)
-                .push(")");
-            data_qb
-                .push(" AND EXISTS (SELECT 1 FROM note_bookmarks nb WHERE nb.note_id = n.id AND nb.member_id = ")
-                .push_bind(uid)
-                .push(")");
+            where_sql.push_str(
+                " AND EXISTS (SELECT 1 FROM note_bookmarks nb WHERE nb.note_id = n.id AND nb.member_id = ?)",
+            );
+            bind_values.push(Value::Text(uid.to_string()));
         } else {
-            count_qb.push(" AND 1=0");
-            data_qb.push(" AND 1=0");
+            where_sql.push_str(" AND 1=0");
         }
     }
     if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if q.chars().count() >= 3 {
             let escaped = format!("\"{}\"", q.replace('"', "\"\""));
-            count_qb
-                .push(" AND n.id IN (SELECT note_id FROM notes_fts WHERE notes_fts MATCH ")
-                .push_bind(escaped.clone())
-                .push(")");
-            data_qb
-                .push(" AND n.id IN (SELECT note_id FROM notes_fts WHERE notes_fts MATCH ")
-                .push_bind(escaped)
-                .push(")");
+            where_sql.push_str(
+                " AND n.id IN (SELECT note_id FROM notes_fts WHERE notes_fts MATCH ?)",
+            );
+            bind_values.push(Value::Text(escaped));
         } else {
             let pattern = format!("%{q}%");
-            count_qb
-                .push(" AND (n.title LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR n.content LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR m.name LIKE ")
-                .push_bind(pattern.clone())
-                .push(")");
-            data_qb
-                .push(" AND (n.title LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR n.content LIKE ")
-                .push_bind(pattern.clone())
-                .push(" OR m.name LIKE ")
-                .push_bind(pattern)
-                .push(")");
+            let name_col = if is_staff_viewer(auth) {
+                "m.name"
+            } else {
+                "COALESCE(NULLIF(m.nickname, ''), m.name)"
+            };
+            where_sql.push_str(&format!(
+                " AND (n.title LIKE ? OR n.content LIKE ? OR {name_col} LIKE ?)"
+            ));
+            bind_values.push(Value::Text(pattern.clone()));
+            bind_values.push(Value::Text(pattern.clone()));
+            bind_values.push(Value::Text(pattern));
         }
     }
 
-    let order_clause = if query.author_id.as_deref().map(str::trim).is_some_and(|v| !v.is_empty()) {
+    let order_clause = if query
+        .author_id
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|v| !v.is_empty())
+    {
         match query.sort.as_deref().unwrap_or("newest") {
             "most_liked" => " ORDER BY n.is_pinned DESC, like_count DESC, n.published_at DESC",
             "most_commented" => " ORDER BY n.is_pinned DESC, comment_count DESC, n.last_reply_at DESC",
@@ -295,13 +312,37 @@ pub async fn load_notes_page(
             _ => " ORDER BY n.published_at DESC",
         }
     };
-    data_qb.push(order_clause);
-    data_qb.push(" LIMIT ").push_bind(page_size);
-    data_qb.push(" OFFSET ").push_bind(offset);
 
-    let total: (i64,) = count_qb.build_query_as().fetch_one(pool).await?;
-    let rows: Vec<NoteSummaryRow> = data_qb.build_query_as().fetch_all(pool).await?;
-    let (liked, bookmarked) = user_note_flags(pool, current_uid).await?;
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM notes n LEFT JOIN members m ON m.id = n.author_id{where_sql}"
+    );
+    let data_sql = format!(
+        "SELECT n.id, n.title, n.excerpt, n.board, n.category, n.media_type, n.media_url, n.media_urls, n.poster_url,
+                n.author_id, n.published_at, n.last_reply_at, n.is_pinned, n.is_featured, n.is_locked, n.is_public,
+                n.view_count, n.activity_id, n.external_video_url,
+                (SELECT COUNT(*) FROM note_likes nl WHERE nl.note_id = n.id) AS like_count,
+                (SELECT COUNT(*) FROM note_comments nc WHERE nc.note_id = n.id) AS comment_count
+         FROM notes n
+         LEFT JOIN members m ON m.id = n.author_id{where_sql}{order_clause} LIMIT ? OFFSET ?"
+    );
+
+    let (total, rows) = {
+        let conn = pool.lock();
+        let total: i64 =
+            conn.query_row(&count_sql, params_from_iter(bind_values.iter()), |row| {
+                row.get(0)
+            })?;
+        let mut data_values = bind_values;
+        data_values.push(Value::Integer(page_size));
+        data_values.push(Value::Integer(offset));
+        let mut stmt = conn.prepare(&data_sql)?;
+        let rows = stmt
+            .query_map(params_from_iter(data_values.iter()), NoteSummaryRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        (total, rows)
+    };
+
+    let (liked, bookmarked) = user_note_flags(pool, current_uid)?;
     let items = rows
         .into_iter()
         .map(|row| map_note_summary(row, &liked, &bookmarked))
@@ -309,94 +350,98 @@ pub async fn load_notes_page(
 
     Ok(PaginatedNotesDto {
         items,
-        total: total.0,
+        total,
         page,
         page_size,
     })
 }
 
-pub async fn load_note_detail(
-    pool: &SqlitePool,
+pub fn load_note_detail(
+    pool: &SqliteDb,
     auth: Option<&AuthUser>,
     note_id: &str,
     increment_view: bool,
 ) -> Result<Option<NoteDetailDto>, ApiError> {
+    let conn = pool.lock();
     if increment_view {
-        sqlx::query("UPDATE notes SET view_count = view_count + 1 WHERE id = ?")
-            .bind(note_id)
-            .execute(pool)
-            .await?;
+        conn.execute(
+            "UPDATE notes SET view_count = view_count + 1 WHERE id = ?",
+            params![note_id],
+        )?;
     }
-    let row: Option<NoteFullRow> = sqlx::query_as(
-        "SELECT id, title, excerpt, content, board, category, media_type, media_url, media_urls, poster_url,
-                author_id, published_at, last_reply_at, is_pinned, is_featured, is_locked,
-                view_count, activity_id, external_video_url
-         FROM notes
-         WHERE id = ?",
-    )
-    .bind(note_id)
-    .fetch_optional(pool)
-    .await?;
+    let row: Option<NoteFullRow> = conn
+        .query_row(
+            "SELECT id, title, excerpt, content, board, category, media_type, media_url, media_urls, poster_url,
+                    author_id, published_at, last_reply_at, is_pinned, is_featured, is_locked, is_public,
+                    view_count, activity_id, external_video_url
+             FROM notes
+             WHERE id = ?",
+            params![note_id],
+            NoteFullRow::from_row,
+        )
+        .optional()?;
     let Some(row) = row else {
         return Ok(None);
     };
+    if row.is_public == 0 && !is_staff_viewer(auth) {
+        return Ok(None);
+    }
 
     let current_uid = auth.map(|u| u.member_id.as_str());
-    let liked_rows: Vec<(String,)> =
-        sqlx::query_as("SELECT member_id FROM note_likes WHERE note_id = ?")
-            .bind(note_id)
-            .fetch_all(pool)
-            .await?;
-    let liked_by_ids: Vec<String> = liked_rows.into_iter().map(|(id,)| id).collect();
+    let mut liked_stmt = conn.prepare("SELECT member_id FROM note_likes WHERE note_id = ?")?;
+    let liked_by_ids = liked_stmt
+        .query_map(params![note_id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let liked_by_current_user = current_uid
         .map(|uid| liked_by_ids.iter().any(|id| id == uid))
         .unwrap_or(false);
 
     let bookmarked_by_current_user = if let Some(uid) = current_uid {
-        let exists: Option<(i64,)> = sqlx::query_as(
+        conn.query_row(
             "SELECT 1 FROM note_bookmarks WHERE note_id = ? AND member_id = ?",
+            params![note_id, uid],
+            |r| r.get::<_, i64>(0),
         )
-        .bind(note_id)
-        .bind(uid)
-        .fetch_optional(pool)
-        .await?;
-        exists.is_some()
+        .optional()?
+        .is_some()
     } else {
         false
     };
 
     let subscribed_by_current_user = if let Some(uid) = current_uid {
-        let exists: Option<(i64,)> = sqlx::query_as(
+        conn.query_row(
             "SELECT 1 FROM note_subscriptions WHERE note_id = ? AND member_id = ?",
+            params![note_id, uid],
+            |r| r.get::<_, i64>(0),
         )
-        .bind(note_id)
-        .bind(uid)
-        .fetch_optional(pool)
-        .await?;
-        exists.is_some()
+        .optional()?
+        .is_some()
     } else {
         false
     };
 
-    let comment_rows: Vec<CommentRow> = sqlx::query_as(
+    let mut comment_stmt = conn.prepare(
         "SELECT id, note_id, author_id, content, image_url, reply_to_id, created_at
          FROM note_comments
          WHERE note_id = ?
          ORDER BY created_at ASC",
-    )
-    .bind(note_id)
-    .fetch_all(pool)
-    .await?;
+    )?;
+    let comment_rows = comment_stmt
+        .query_map(params![note_id], CommentRow::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let comment_like_rows: Vec<(String, String)> = sqlx::query_as(
+    let mut cl_stmt = conn.prepare(
         "SELECT cl.comment_id, cl.member_id
          FROM note_comment_likes cl
          JOIN note_comments nc ON nc.id = cl.comment_id
          WHERE nc.note_id = ?",
-    )
-    .bind(note_id)
-    .fetch_all(pool)
-    .await?;
+    )?;
+    let comment_like_rows = cl_stmt
+        .query_map(params![note_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
     let mut comment_like_counts: HashMap<String, i64> = HashMap::new();
     let mut current_liked_comments: HashSet<String> = HashSet::new();
     for (cid, mid) in comment_like_rows {
@@ -428,7 +473,6 @@ pub async fn load_note_detail(
 
     let like_count = liked_by_ids.len() as i64;
     let comment_count = comments.len() as i64;
-
     let media_urls = parse_note_media_urls(&row.media_urls, &row.media_type, &row.media_url);
 
     Ok(Some(NoteDetailDto {
@@ -448,6 +492,7 @@ pub async fn load_note_detail(
         is_pinned: row.is_pinned != 0,
         is_featured: row.is_featured != 0,
         is_locked: row.is_locked != 0,
+        is_public: row.is_public != 0,
         view_count: row.view_count,
         activity_id: row.activity_id,
         external_video_url: row.external_video_url,
@@ -461,33 +506,43 @@ pub async fn load_note_detail(
     }))
 }
 
-pub async fn load_activities(pool: &SqlitePool) -> Result<Vec<ActivityDto>, ApiError> {
-    let activity_rows: Vec<ActivityRow> = sqlx::query_as(
+pub fn load_activities(pool: &SqliteDb) -> Result<Vec<ActivityDto>, ApiError> {
+    let conn = pool.lock();
+    let mut act_stmt = conn.prepare(
         "SELECT id, name, date, location, copy_status, copy_status_updated_by, copy_status_updated_at,
                 created_by, history_card_count, created_at
          FROM activities
          ORDER BY created_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
-    let crew_rows: Vec<CrewRow> =
-        sqlx::query_as("SELECT activity_id, member_id, role, copy_status FROM activity_crew")
-            .fetch_all(pool)
-            .await?;
-    let participant_rows: Vec<ParticipantRow> =
-        sqlx::query_as("SELECT activity_id, member_id, copy_status FROM activity_participants")
-            .fetch_all(pool)
-            .await?;
-    let card_rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, activity_id FROM storage_cards")
-            .fetch_all(pool)
-            .await?;
-    let note_counts: Vec<(String, i64)> = sqlx::query_as(
+    )?;
+    let activity_rows = act_stmt
+        .query_map([], ActivityRow::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut crew_stmt =
+        conn.prepare("SELECT activity_id, member_id, role, copy_status FROM activity_crew")?;
+    let crew_rows = crew_stmt
+        .query_map([], CrewRow::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut part_stmt =
+        conn.prepare("SELECT activity_id, member_id, copy_status FROM activity_participants")?;
+    let participant_rows = part_stmt
+        .query_map([], ParticipantRow::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut card_stmt = conn.prepare("SELECT id, activity_id FROM storage_cards")?;
+    let card_rows = card_stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut nc_stmt = conn.prepare(
         "SELECT activity_id, COUNT(*) FROM notes WHERE activity_id IS NOT NULL GROUP BY activity_id",
-    )
-    .fetch_all(pool)
-    .await?;
-    let note_count_map: HashMap<String, i64> = note_counts.into_iter().collect();
+    )?;
+    let note_count_map: HashMap<String, i64> = nc_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
 
     Ok(activity_rows
         .into_iter()
@@ -513,8 +568,7 @@ pub async fn load_activities(pool: &SqlitePool) -> Result<Vec<ActivityDto>, ApiE
                 .filter(|item| item.activity_id == row.id)
             {
                 participant_ids.push(item.member_id.clone());
-                member_copy_statuses
-                    .insert(item.member_id.clone(), item.copy_status.clone());
+                member_copy_statuses.insert(item.member_id.clone(), item.copy_status.clone());
             }
             for mid in crew
                 .photography
@@ -554,56 +608,63 @@ pub async fn load_activities(pool: &SqlitePool) -> Result<Vec<ActivityDto>, ApiE
         .collect())
 }
 
-pub async fn load_public_member_profile(
-    pool: &SqlitePool,
+pub fn load_public_member_profile(
+    pool: &SqliteDb,
     auth: Option<&AuthUser>,
     member_id: &str,
 ) -> Result<Option<PublicMemberProfileDto>, ApiError> {
-    let row: Option<MemberRow> = sqlx::query_as(
-        "SELECT id, student_id, name, avatar_url, banner_url, cohort, direction, role,
-                is_registered, approval_status, bio, equipment_model_ids, created_at,
-                yunopass_id, yunopass_uid, email, email_verified
-         FROM members
-         WHERE id = ?",
-    )
-    .bind(member_id)
-    .fetch_optional(pool)
-    .await?;
-    let Some(row) = row else {
+    let row: Option<MemberRow> = pool
+        .lock()
+        .query_row(
+            "SELECT id, student_id, name, nickname, avatar_url, banner_url, cohort, direction, role,
+                    is_registered, approval_status, staff_application_status, profile_reviewed,
+                    bio, equipment_model_ids, created_at,
+                    yunopass_id, yunopass_uid, email, email_verified
+             FROM members
+             WHERE id = ?",
+            params![member_id],
+            MemberRow::from_row,
+        )
+        .optional()?;
+    let Some(mut row) = row else {
         return Ok(None);
     };
     let is_admin = auth.map(|u| u.role == "super_admin").unwrap_or(false);
+    let is_staff = is_staff_viewer(auth);
     let current_id = auth.map(|u| u.member_id.as_str());
-    let visible_student_id = if is_admin || current_id == Some(row.id.as_str()) {
+    let is_self = current_id == Some(row.id.as_str());
+    let visible_student_id = if is_admin || is_self {
         row.student_id.clone().unwrap_or_default()
     } else {
         String::new()
     };
+    if !(is_admin || is_self) {
+        row.email = None;
+        row.email_verified = 0;
+        row.yunopass_id = None;
+        row.yunopass_uid = None;
+    }
+    row.name = display_name_for_viewer(&row.name, &row.nickname, is_staff, is_self);
     let member = member_from_row(row, visible_student_id);
 
-    let notes = if auth.is_some() {
-        load_notes_page(
-            pool,
-            auth,
-            &NotesQuery {
-                board: None,
-                category: None,
-                q: None,
-                sort: Some("newest".into()),
-                author_id: Some(member_id.into()),
-                activity_id: None,
-                bookmarked: None,
-                page: Some(1),
-                page_size: Some(50),
-            },
-        )
-        .await?
-        .items
-    } else {
-        Vec::new()
-    };
+    let notes = load_notes_page(
+        pool,
+        auth,
+        &NotesQuery {
+            board: None,
+            category: None,
+            q: None,
+            sort: Some("newest".into()),
+            author_id: Some(member_id.into()),
+            activity_id: None,
+            bookmarked: None,
+            page: Some(1),
+            page_size: Some(50),
+        },
+    )?
+    .items;
 
-    let all_activities = load_activities(pool).await?;
+    let all_activities = load_activities(pool)?;
     let activities: Vec<ActivityDto> = all_activities
         .into_iter()
         .filter(|act| {
@@ -614,12 +675,22 @@ pub async fn load_public_member_profile(
         })
         .collect();
 
-    let total_likes_received: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM note_likes nl JOIN notes n ON n.id = nl.note_id WHERE n.author_id = ?",
-    )
-    .bind(member_id)
-    .fetch_one(pool)
-    .await?;
+    let total_likes_received: i64 = {
+        let conn = pool.lock();
+        if is_staff {
+            conn.query_row(
+                "SELECT COUNT(*) FROM note_likes nl JOIN notes n ON n.id = nl.note_id WHERE n.author_id = ?",
+                params![member_id],
+                |r| r.get(0),
+            )?
+        } else {
+            conn.query_row(
+                "SELECT COUNT(*) FROM note_likes nl JOIN notes n ON n.id = nl.note_id WHERE n.author_id = ? AND n.is_public = 1",
+                params![member_id],
+                |r| r.get(0),
+            )?
+        }
+    };
 
     Ok(Some(PublicMemberProfileDto {
         member,
@@ -629,281 +700,225 @@ pub async fn load_public_member_profile(
     }))
 }
 
-pub async fn load_registration_settings(
-    pool: &SqlitePool,
-    include_secret: bool,
-) -> Result<RegistrationSettingsDto, ApiError> {
-    let mode_row: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'registration_mode'")
-            .fetch_optional(pool)
-            .await?;
-    let mode = mode_row
-        .map(|(v,)| v)
-        .filter(|v| matches!(v.as_str(), "open" | "invite" | "approval"))
-        .unwrap_or_else(|| "open".into());
-    let invite_code = if include_secret {
-        let code_row: Option<(String,)> =
-            sqlx::query_as("SELECT value FROM site_settings WHERE key = 'registration_invite_code'")
-                .fetch_optional(pool)
-                .await?;
-        Some(code_row.map(|(v,)| v).unwrap_or_else(|| "YMTV2026".into()))
-    } else {
-        None
-    };
-    Ok(RegistrationSettingsDto { mode, invite_code })
-}
-
-pub fn default_forum_boards() -> Vec<ForumBoardDef> {
-    vec![
-        ForumBoardDef { name: "公告与版规".into(), description: "台内通知、招新公告与规范".into() },
-        ForumBoardDef { name: "成片展映".into(), description: "校园摄影、微电影与短片作品".into() },
-        ForumBoardDef { name: "活动筹备".into(), description: "策划讨论、机位招募与返图".into() },
-        ForumBoardDef { name: "技术交流".into(), description: "剪辑调色、灯光收音与航拍".into() },
-        ForumBoardDef { name: "器材讨论".into(), description: "相机镜头、稳定器与配装交流".into() },
-        ForumBoardDef { name: "台内灌水".into(), description: "幕后花絮与校园日常交流".into() },
-    ]
-}
-
-pub fn default_forum_categories() -> Vec<String> {
-    vec![
-        "风光", "夜景", "植物", "动物", "Vlog", "航拍",
-        "视频", "采访", "文案", "剪辑", "趣闻", "延时摄影",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
-pub async fn load_forum_taxonomy(
-    pool: &SqlitePool,
-) -> Result<(Vec<ForumBoardDef>, Vec<String>), ApiError> {
-    let boards_row: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'forum_boards'")
-            .fetch_optional(pool)
-            .await?;
-    let boards = boards_row
-        .and_then(|(raw,)| serde_json::from_str::<Vec<ForumBoardDef>>(&raw).ok())
-        .filter(|list| !list.is_empty())
-        .unwrap_or_else(default_forum_boards);
-
-    let cats_row: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'forum_categories'")
-            .fetch_optional(pool)
-            .await?;
-    let categories = cats_row
-        .and_then(|(raw,)| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .filter(|list| !list.is_empty())
-        .unwrap_or_else(default_forum_categories);
-
-    Ok((boards, categories))
-}
-
-pub async fn load_bootstrap(
-    pool: &SqlitePool,
+#[allow(clippy::too_many_arguments)]
+pub fn load_bootstrap(
+    pool: &SqliteDb,
     auth: Option<&AuthUser>,
+    site: SiteConfigDto,
     yunopass: YunoPassConfigDto,
+    registration_settings: RegistrationSettingsDto,
+    forum_boards: Vec<ForumBoardDef>,
+    forum_categories: Vec<String>,
+    carousel: Vec<CarouselSlideDto>,
+    role_permissions: HashMap<String, Vec<String>>,
+    equipment_brands: Vec<EquipmentBrand>,
 ) -> Result<BootstrapDto, ApiError> {
-    let member_rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT id, student_id, name, avatar_url, banner_url, cohort, direction, role,
-                is_registered, approval_status, bio, equipment_model_ids, created_at,
-                yunopass_id, yunopass_uid, email, email_verified
-         FROM members
-         ORDER BY created_at ASC",
-    )
-    .fetch_all(pool)
-    .await?;
+    let member_rows: Vec<MemberRow> = {
+        let conn = pool.lock();
+        let mut stmt = conn.prepare(
+            "SELECT id, student_id, name, nickname, avatar_url, banner_url, cohort, direction, role,
+                    is_registered, approval_status, staff_application_status, profile_reviewed,
+                    bio, equipment_model_ids, created_at,
+                    yunopass_id, yunopass_uid, email, email_verified
+             FROM members
+             ORDER BY created_at ASC",
+        )?;
+        let rows = stmt
+            .query_map([], MemberRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
 
     let is_admin = auth.map(|user| user.role == "super_admin").unwrap_or(false);
+    let is_staff = is_staff_viewer(auth);
     let current_id = auth.map(|user| user.member_id.as_str());
     let members: Vec<MemberDto> = member_rows
         .into_iter()
         .filter(|row| is_admin || row.approval_status == "approved")
-        .map(|row| {
-            let visible_student_id = if is_admin || current_id == Some(row.id.as_str()) {
+        .map(|mut row| {
+            let is_self = current_id == Some(row.id.as_str());
+            let visible_student_id = if is_admin || is_self {
                 row.student_id.clone().unwrap_or_default()
             } else {
                 String::new()
             };
+            if !(is_admin || is_self) {
+                row.email = None;
+                row.email_verified = 0;
+                row.yunopass_id = None;
+                row.yunopass_uid = None;
+            }
+            row.name = display_name_for_viewer(&row.name, &row.nickname, is_staff, is_self);
             member_from_row(row, visible_student_id)
         })
         .collect();
 
-    // 未登录不返回论坛帖子列表，仅登录后可见
-    let recent_note_items = if auth.is_some() {
-        load_notes_page(
-            pool,
-            auth,
-            &NotesQuery {
-                board: None,
-                category: None,
-                q: None,
-                sort: Some("latest_reply".into()),
-                author_id: None,
-                activity_id: None,
-                bookmarked: None,
-                page: Some(1),
-                page_size: Some(30),
-            },
-        )
-        .await?
-        .items
-    } else {
-        Vec::new()
+    // 未登录游客和已登录游客仅返回对游客公开（is_public = 1）的帖子；台员可见全部帖子
+    let recent_note_items = load_notes_page(
+        pool,
+        auth,
+        &NotesQuery {
+            board: None,
+            category: None,
+            q: None,
+            sort: Some("latest_reply".into()),
+            author_id: None,
+            activity_id: None,
+            bookmarked: None,
+            page: Some(1),
+            page_size: Some(30),
+        },
+    )?
+    .items;
+
+    let (total_note_count, total_like_count, total_comment_count): (i64, i64, i64) = {
+        let conn = pool.lock();
+        if is_staff {
+            (
+                conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM note_likes", [], |r| r.get(0))?,
+                conn.query_row("SELECT COUNT(*) FROM note_comments", [], |r| r.get(0))?,
+            )
+        } else {
+            (
+                conn.query_row("SELECT COUNT(*) FROM notes WHERE is_public = 1", [], |r| {
+                    r.get(0)
+                })?,
+                conn.query_row(
+                    "SELECT COUNT(*) FROM note_likes nl JOIN notes n ON n.id = nl.note_id WHERE n.is_public = 1",
+                    [],
+                    |r| r.get(0),
+                )?,
+                conn.query_row(
+                    "SELECT COUNT(*) FROM note_comments nc JOIN notes n ON n.id = nc.note_id WHERE n.is_public = 1",
+                    [],
+                    |r| r.get(0),
+                )?,
+            )
+        }
     };
 
-    let total_note_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes")
-        .fetch_one(pool)
-        .await?;
-    let total_like_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM note_likes")
-        .fetch_one(pool)
-        .await?;
-    let total_comment_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM note_comments")
-        .fetch_one(pool)
-        .await?;
+    let activities = load_activities(pool)?;
 
-    let activities = load_activities(pool).await?;
-
-    let card_rows: Vec<StorageCardRow> = sqlx::query_as(
-        "SELECT id, owner_id, label, type, capacity, front_image_url, activity_id, created_at
-         FROM storage_cards
-         ORDER BY created_at ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-    let storage_cards: Vec<StorageCardDto> = card_rows
-        .into_iter()
-        .map(|row| StorageCardDto {
-            id: row.id,
-            owner_id: row.owner_id,
-            label: row.label,
-            capacity: row.capacity,
-            card_type: row.card_type,
-            front_image: row.front_image_url,
-            created_at: row.created_at,
-        })
-        .collect();
-
-    let gear_rows: Vec<StationGearRow> = sqlx::query_as(
-        "SELECT id, name, category, asset_code, status, notes, created_at
-         FROM station_gear
-         ORDER BY created_at ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-    let loan_rows: Vec<GearLoanRow> = sqlx::query_as(
-        "SELECT id, gear_id, borrower_id, activity_id, purpose, borrowed_at, due_date, returned_at, status, created_at
-         FROM gear_loans
-         ORDER BY created_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
-    let gear_loans: Vec<GearLoanDto> = loan_rows
-        .into_iter()
-        .map(|row| GearLoanDto {
-            id: row.id,
-            gear_id: row.gear_id,
-            borrower_id: row.borrower_id,
-            activity_id: row.activity_id,
-            purpose: row.purpose,
-            borrowed_at: row.borrowed_at,
-            due_date: row.due_date,
-            returned_at: row.returned_at,
-            status: row.status,
-            created_at: row.created_at,
-        })
-        .collect();
-    let station_gear: Vec<StationGearDto> = gear_rows
-        .into_iter()
-        .map(|row| {
-            let active = gear_loans
-                .iter()
-                .find(|loan| loan.gear_id == row.id && loan.status == "borrowed");
-            StationGearDto {
+    let (storage_cards, station_gear, gear_loans) = if is_staff {
+        let conn = pool.lock();
+        let mut card_stmt = conn.prepare(
+            "SELECT id, owner_id, label, type, capacity, front_image_url, activity_id, created_at
+             FROM storage_cards
+             ORDER BY created_at ASC",
+        )?;
+        let card_rows = card_stmt
+            .query_map([], StorageCardRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let storage_cards: Vec<StorageCardDto> = card_rows
+            .into_iter()
+            .map(|row| StorageCardDto {
                 id: row.id,
-                name: row.name,
-                category: row.category,
-                asset_code: row.asset_code,
-                status: row.status,
-                notes: row.notes,
+                owner_id: row.owner_id,
+                label: row.label,
+                capacity: row.capacity,
+                card_type: row.card_type,
+                front_image: row.front_image_url,
                 created_at: row.created_at,
-                active_loan_id: active.map(|l| l.id.clone()),
-                current_borrower_id: active.map(|l| l.borrower_id.clone()),
-            }
-        })
-        .collect();
+            })
+            .collect();
 
-    let carousel_rows: Vec<CarouselRow> = sqlx::query_as(
-        "SELECT id, title, summary, image_url, link, online, \"order\" AS \"order\", created_at
-         FROM carousel_slides
-         ORDER BY \"order\" ASC",
-    )
-    .fetch_all(pool)
-    .await?;
-    let carousel: Vec<CarouselSlideDto> = carousel_rows
-        .into_iter()
-        .map(|row| CarouselSlideDto {
-            id: row.id,
-            image: row.image_url,
-            title: row.title,
-            summary: row.summary,
-            link: row.link,
-            online: row.online != 0,
-            order: row.sort_order,
-        })
-        .collect();
+        let mut gear_stmt = conn.prepare(
+            "SELECT id, name, category, asset_code, status, notes, created_at
+             FROM station_gear
+             ORDER BY created_at ASC",
+        )?;
+        let gear_rows = gear_stmt
+            .query_map([], StationGearRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut loan_stmt = conn.prepare(
+            "SELECT id, gear_id, borrower_id, activity_id, purpose, borrowed_at, due_date, returned_at, status, created_at
+             FROM gear_loans
+             ORDER BY created_at DESC",
+        )?;
+        let loan_rows = loan_stmt
+            .query_map([], GearLoanRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let gear_loans: Vec<GearLoanDto> = loan_rows
+            .into_iter()
+            .map(|row| GearLoanDto {
+                id: row.id,
+                gear_id: row.gear_id,
+                borrower_id: row.borrower_id,
+                activity_id: row.activity_id,
+                purpose: row.purpose,
+                borrowed_at: row.borrowed_at,
+                due_date: row.due_date,
+                returned_at: row.returned_at,
+                status: row.status,
+                created_at: row.created_at,
+            })
+            .collect();
+        let station_gear: Vec<StationGearDto> = gear_rows
+            .into_iter()
+            .map(|row| {
+                let active = gear_loans
+                    .iter()
+                    .find(|loan| loan.gear_id == row.id && loan.status == "borrowed");
+                StationGearDto {
+                    id: row.id,
+                    name: row.name,
+                    category: row.category,
+                    asset_code: row.asset_code,
+                    status: row.status,
+                    notes: row.notes,
+                    created_at: row.created_at,
+                    active_loan_id: active.map(|l| l.id.clone()),
+                    current_borrower_id: active.map(|l| l.borrower_id.clone()),
+                }
+            })
+            .collect();
+        (storage_cards, station_gear, gear_loans)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
 
     let notifications = if let Some(user) = auth {
-        load_notifications(pool, &user.member_id).await?
+        load_notifications(pool, &user.member_id)?
     } else {
         Vec::new()
     };
     let unread_count = if let Some(user) = auth {
-        sqlx::query_scalar(
+        pool.lock().query_row(
             "SELECT COUNT(*) FROM notifications WHERE recipient_id = ? AND is_read = 0",
-        )
-        .bind(&user.member_id)
-        .fetch_one(pool)
-        .await?
+            params![&user.member_id],
+            |r| r.get(0),
+        )?
     } else {
         0
     };
 
     let bookmarked_note_ids: Vec<String> = if let Some(user) = auth {
-        sqlx::query_as::<_, (String,)>(
+        let conn = pool.lock();
+        let mut stmt = conn.prepare(
             "SELECT note_id FROM note_bookmarks WHERE member_id = ? ORDER BY created_at DESC",
-        )
-        .bind(&user.member_id)
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|(id,)| id)
-        .collect()
+        )?;
+        let rows = stmt
+            .query_map(params![&user.member_id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
     } else {
         Vec::new()
     };
 
-    let permission_rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT role, permission_ids FROM role_permissions")
-            .fetch_all(pool)
-            .await?;
-    let mut role_permissions = seed::default_role_permissions();
-    for (role, raw) in permission_rows {
-        role_permissions.insert(role, serde_json::from_str(&raw).unwrap_or_default());
-    }
-
-    let equipment_row: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'equipment_catalog'")
-            .fetch_optional(pool)
-            .await?;
-    let equipment_brands: Vec<EquipmentBrand> = equipment_row
-        .and_then(|(raw,)| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(seed::default_equipment);
-
-    let registration_settings = load_registration_settings(pool, is_admin).await?;
-    let (forum_boards, forum_categories) = load_forum_taxonomy(pool).await?;
+    let registration_settings = if is_admin {
+        registration_settings
+    } else {
+        RegistrationSettingsDto {
+            mode: registration_settings.mode,
+            invite_code: None,
+            invite_codes: Vec::new(),
+        }
+    };
 
     Ok(BootstrapDto {
         schema_version: 6,
+        site,
         members,
         current_user_id: auth.map(|user| user.member_id.clone()),
         notes: recent_note_items,
@@ -931,8 +946,16 @@ pub async fn load_bootstrap(
     })
 }
 
-pub async fn collect_referenced_media_urls(pool: &SqlitePool) -> Result<HashSet<String>, ApiError> {
+pub fn collect_referenced_media_urls(
+    pool: &SqliteDb,
+    extra_urls: &[String],
+) -> Result<HashSet<String>, ApiError> {
     let mut urls = HashSet::new();
+    for url in extra_urls {
+        if url.starts_with("/media/") || url.starts_with("/api/media/") {
+            urls.insert(url.clone());
+        }
+    }
     let queries = [
         "SELECT avatar_url FROM members WHERE avatar_url IS NOT NULL",
         "SELECT banner_url FROM members WHERE banner_url IS NOT NULL",
@@ -940,39 +963,46 @@ pub async fn collect_referenced_media_urls(pool: &SqlitePool) -> Result<HashSet<
         "SELECT poster_url FROM notes WHERE poster_url IS NOT NULL",
         "SELECT image_url FROM note_comments WHERE image_url IS NOT NULL",
         "SELECT front_image_url FROM storage_cards WHERE front_image_url IS NOT NULL",
-        "SELECT image_url FROM carousel_slides WHERE image_url IS NOT NULL",
         "SELECT original_media_url FROM uploads WHERE original_media_url IS NOT NULL",
     ];
+    let conn = pool.lock();
     for sql in queries {
-        let rows: Vec<(String,)> = sqlx::query_as(sql).fetch_all(pool).await?;
-        for (url,) in rows {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for url in rows {
             if url.starts_with("/media/") || url.starts_with("/api/media/") {
                 urls.insert(url);
             }
         }
     }
-    let gallery_rows: Vec<(String,)> =
-        sqlx::query_as("SELECT media_urls FROM notes WHERE media_urls IS NOT NULL AND media_urls != '[]'")
-            .fetch_all(pool)
-            .await?;
-    for (raw,) in gallery_rows {
-        let list = serde_json::from_str::<Vec<String>>(&raw)
-            .map_err(|err| ApiError::Internal(format!("解析 notes.media_urls 失败，已中止媒体清理：{err}")))?;
+    let mut gallery_stmt = conn.prepare(
+        "SELECT media_urls FROM notes WHERE media_urls IS NOT NULL AND media_urls != '[]'",
+    )?;
+    let gallery_rows = gallery_stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for raw in gallery_rows {
+        let list = serde_json::from_str::<Vec<String>>(&raw).map_err(|err| {
+            ApiError::Internal(format!("解析 notes.media_urls 失败，已中止媒体清理：{err}"))
+        })?;
         for url in list {
             if url.starts_with("/media/") || url.starts_with("/api/media/") {
                 urls.insert(url);
             }
         }
     }
-    let variant_rows: Vec<(String,)> =
-        sqlx::query_as("SELECT variants_json FROM uploads WHERE variants_json IS NOT NULL")
-            .fetch_all(pool)
-            .await?;
+    let mut variant_stmt =
+        conn.prepare("SELECT variants_json FROM uploads WHERE variants_json IS NOT NULL")?;
+    let variant_rows = variant_stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     #[derive(serde::Deserialize)]
     struct LegacyVariantRef {
         url: String,
     }
-    for (raw,) in variant_rows {
+    for raw in variant_rows {
         if let Ok(variants) = serde_json::from_str::<Vec<LegacyVariantRef>>(&raw) {
             for v in variants {
                 if v.url.starts_with("/media/") || v.url.starts_with("/api/media/") {
@@ -985,18 +1015,26 @@ pub async fn collect_referenced_media_urls(pool: &SqlitePool) -> Result<HashSet<
 }
 
 pub async fn remove_media_if_unreferenced(
-    pool: &SqlitePool,
+    pool: &SqliteDb,
     uploads_dir: &Path,
+    r2: &crate::storage::R2Storage,
     url: &str,
+    extra_referenced_urls: &[String],
 ) -> Result<bool, ApiError> {
     if !url.starts_with("/media/") && !url.starts_with("/api/media/") {
         return Ok(false);
     }
-    let referenced = collect_referenced_media_urls(pool).await?;
+    let referenced = collect_referenced_media_urls(pool, extra_referenced_urls)?;
     if referenced.contains(url) {
         return Ok(false);
     }
-    if url.starts_with("/media/") {
+    if url.starts_with("/api/media/") && r2.is_configured() {
+        if let Some(key) = crate::storage::R2Storage::key_from_media_url(url) {
+            if let Err(err) = r2.delete_object(&key).await {
+                tracing::warn!(key = %key, error = %err, "failed to delete unreferenced R2 object");
+            }
+        }
+    } else if url.starts_with("/media/") {
         let rel = url.trim_start_matches("/media/");
         if rel.contains("..") || rel.starts_with('/') || rel.starts_with('\\') {
             return Ok(false);
@@ -1006,18 +1044,18 @@ pub async fn remove_media_if_unreferenced(
             let _ = tokio::fs::remove_file(&full_path).await;
         }
     }
-    let _ = sqlx::query("DELETE FROM uploads WHERE media_url = ?")
-        .bind(url)
-        .execute(pool)
-        .await;
+    let _ = pool
+        .lock()
+        .execute("DELETE FROM uploads WHERE media_url = ?", params![url]);
     Ok(true)
 }
 
 pub async fn cleanup_all_orphan_media(
-    pool: &SqlitePool,
+    pool: &SqliteDb,
     uploads_dir: &Path,
+    extra_referenced_urls: &[String],
 ) -> Result<(usize, u64), ApiError> {
-    let referenced = collect_referenced_media_urls(pool).await?;
+    let referenced = collect_referenced_media_urls(pool, extra_referenced_urls)?;
     let mut removed_files = 0_usize;
     let mut freed_bytes = 0_u64;
     if !uploads_dir.is_dir() {
@@ -1048,10 +1086,9 @@ pub async fn cleanup_all_orphan_media(
                 }
                 if tokio::fs::remove_file(&file_path).await.is_ok() {
                     removed_files += 1;
-                    let _ = sqlx::query("DELETE FROM uploads WHERE media_url = ?")
-                        .bind(&url)
-                        .execute(pool)
-                        .await;
+                    let _ = pool
+                        .lock()
+                        .execute("DELETE FROM uploads WHERE media_url = ?", params![&url]);
                 }
             }
         }

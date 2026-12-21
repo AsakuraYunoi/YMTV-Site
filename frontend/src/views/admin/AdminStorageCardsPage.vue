@@ -90,7 +90,7 @@ async function handleSubmit() {
   saving.value = true
   error.value = ''
   try {
-    const url = await store.upload(frontImageFile.value)
+    const url = await store.upload(frontImageFile.value, 'storage-cards')
     await store.createStorageCard({
       label: label.value.trim() || `${owner?.name ?? '成员'}的${type.value}卡`,
       type: type.value,

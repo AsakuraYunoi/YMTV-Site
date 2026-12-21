@@ -44,8 +44,8 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<sqlx::Error> for ApiError {
-    fn from(value: sqlx::Error) -> Self {
+impl From<rusqlite::Error> for ApiError {
+    fn from(value: rusqlite::Error) -> Self {
         ApiError::Internal(value.to_string())
     }
 }

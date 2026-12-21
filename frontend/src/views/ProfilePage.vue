@@ -28,10 +28,10 @@ const tabs: Array<{ id: ProfileTab; label: string; icon: string; colorClass: str
 ]
 
 const BANNER_PRESETS = [
-  { label: '校园操场', src: '/api/site-resource/images/tiles/tile-forum.jpg' },
-  { label: '609 录播室', src: '/api/site-resource/images/tiles/tile-activities.jpg' },
-  { label: '校园月夜', src: '/api/site-resource/images/tiles/tile-gear.jpg' },
-  { label: '盛夏云海', src: '/api/site-resource/images/tiles/tile-about.jpg' }
+  { label: '校园操场', src: '/api/site-resource/images/tiles/tile-forum.webp' },
+  { label: '609 录播室', src: '/api/site-resource/images/tiles/tile-activities.webp' },
+  { label: '校园月夜', src: '/api/site-resource/images/tiles/tile-gear.webp' },
+  { label: '盛夏云海', src: '/api/site-resource/images/tiles/tile-about.webp' }
 ]
 const BANNER_STORAGE_KEY = 'ymtv_profile_banner_idx'
 
@@ -59,9 +59,8 @@ async function handleCropConfirm(croppedFile: File) {
     avatarBusy.value = true
     avatarError.value = ''
     try {
-      const url = await store.upload(croppedFile)
-      await store.updateProfile({ avatar: url })
-      toast.success('头像已裁剪并更新')
+      await store.uploadProfileMedia('avatar', croppedFile)
+      toast.success('头像已裁剪并同步至 YunoPass')
     } catch (caught) {
       avatarError.value = caught instanceof Error ? caught.message : '头像上传失败。'
       toast.error(avatarError.value)
@@ -72,10 +71,9 @@ async function handleCropConfirm(croppedFile: File) {
     bannerBusy.value = true
     bannerError.value = ''
     try {
-      const url = await store.upload(croppedFile)
-      await store.updateProfile({ banner: url })
+      await store.uploadProfileMedia('banner', croppedFile)
       bannerModalOpen.value = false
-      toast.success('空间头图已裁剪并保存')
+      toast.success('空间头图已裁剪并同步至 YunoPass')
     } catch (caught) {
       bannerError.value = caught instanceof Error ? caught.message : '空间头图上传失败，请稍后重试。'
       toast.error(bannerError.value)

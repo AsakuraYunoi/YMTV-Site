@@ -30,15 +30,15 @@ async fn main() -> anyhow::Result<()> {
     let uploads_dir = data_dir.join("userdata");
     std::fs::create_dir_all(&uploads_dir)?;
 
-    // 4. 初始化 SQLite WAL 数据库连接池与种子数据
-    let pools = db::connect(db_path).await?;
-    seed::ensure_seed(&pools.write).await?;
+    // 4. 初始化 SQLite WAL 数据库连接与种子数据
+    let pools = db::connect(db_path)?;
+    seed::ensure_seed(&pools.write)?;
 
-    let admin_count: i64 = sqlx::query_scalar(
+    let admin_count: i64 = pools.read.lock().query_row(
         "SELECT COUNT(*) FROM members WHERE role = 'super_admin' AND is_registered = 1 AND approval_status = 'approved'",
-    )
-    .fetch_one(&pools.read)
-    .await?;
+        [],
+        |row| row.get(0),
+    )?;
 
     // 5. 探测前端静态资源目录（支持 FRONTEND_DIST 覆盖，缺失时自动降级为纯 API 模式）
     let env_dist = std::env::var("FRONTEND_DIST").ok();

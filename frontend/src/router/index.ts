@@ -27,7 +27,7 @@ const router = createRouter({
           path: 'share',
           name: 'share',
           component: () => import('../views/SharePage.vue'),
-          meta: { title: '交流分享', requiresAuth: true }
+          meta: { title: '交流分享' }
         },
         {
           path: 'share/new',
@@ -39,7 +39,7 @@ const router = createRouter({
           path: 'share/:noteId',
           name: 'note-detail',
           component: () => import('../views/NoteDetailPage.vue'),
-          meta: { title: '笔记详情', requiresAuth: true }
+          meta: { title: '笔记详情' }
         },
         {
           path: 'activities',
@@ -157,6 +157,12 @@ const router = createRouter({
           meta: { title: '角色与权限', requiresAdmin: true }
         },
         {
+          path: 'settings',
+          name: 'admin-settings',
+          component: () => import('../views/admin/AdminBackendSettingsPage.vue'),
+          meta: { title: '后端设置', requiresAdmin: true }
+        },
+        {
           path: ':pathMatch(.*)*',
           name: 'admin-not-found',
           component: () => import('../views/NotFoundPage.vue'),
@@ -174,6 +180,9 @@ router.beforeEach((to) => {
       path: '/login',
       query: { redirect: to.fullPath }
     }
+  }
+  if (to.name === 'publish-note' && store.currentUser && !store.hasPermission('note.create')) {
+    return { path: '/share' }
   }
   if (to.meta.requiresAdmin) {
     if (!store.currentUserId) {

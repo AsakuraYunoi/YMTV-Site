@@ -7,9 +7,10 @@ use argon2::{
 use axum::http::{header, HeaderMap, HeaderValue};
 use chrono::{Duration as ChronoDuration, Utc};
 use rand::RngCore;
+use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
-use crate::{error::ApiError, state::AppState};
+use crate::{config::AppConfig, db::SqliteDb, error::ApiError, state::AppState};
 
 pub const SESSION_COOKIE: &str = "ymtv_session";
 const SESSION_DAYS: i64 = 30;
@@ -65,25 +66,23 @@ pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .next()
 }
 
-pub async fn current_auth(
-    pool: &sqlx::SqlitePool,
-    headers: &HeaderMap,
-) -> Result<Option<AuthUser>, ApiError> {
+pub fn current_auth(pool: &SqliteDb, headers: &HeaderMap) -> Result<Option<AuthUser>, ApiError> {
     let Some(token) = cookie_value(headers, SESSION_COOKIE) else {
         return Ok(None);
     };
     let token_hash = hash_token(&token);
     let now = Utc::now().to_rfc3339();
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT s.member_id, s.csrf_token, m.role
-         FROM sessions s
-         JOIN members m ON m.id = s.member_id
-         WHERE s.token_hash = ? AND s.expires_at > ? AND m.approval_status = 'approved'",
-    )
-    .bind(token_hash)
-    .bind(now)
-    .fetch_optional(pool)
-    .await?;
+    let conn = pool.lock();
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT s.member_id, s.csrf_token, m.role
+             FROM sessions s
+             JOIN members m ON m.id = s.member_id
+             WHERE s.token_hash = ? AND s.expires_at > ? AND m.approval_status = 'approved'",
+            params![token_hash, now],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
     Ok(row.map(|(member_id, csrf_token, role)| AuthUser {
         member_id,
         role,
@@ -91,56 +90,37 @@ pub async fn current_auth(
     }))
 }
 
-pub async fn has_permission(
-    pool: &sqlx::SqlitePool,
-    user: &AuthUser,
-    permission: &str,
-) -> Result<bool, ApiError> {
+pub fn has_permission(config: &AppConfig, user: &AuthUser, permission: &str) -> bool {
     if user.role == "super_admin" && matches!(permission, "admin.access" | "role.manage") {
-        return Ok(true);
+        return true;
     }
-    let row: Option<(String,)> =
-        sqlx::query_as("SELECT permission_ids FROM role_permissions WHERE role = ?")
-            .bind(&user.role)
-            .fetch_optional(pool)
-            .await?;
-    let perms: Vec<String> = row
-        .and_then(|(raw,)| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(|| {
-            crate::seed::default_role_permissions()
-                .remove(&user.role)
-                .unwrap_or_default()
-        });
-    Ok(perms.iter().any(|item| item == permission))
+    let perms = config.get_role_permissions();
+    perms
+        .get(&user.role)
+        .map(|list| list.iter().any(|item| item == permission))
+        .unwrap_or(false)
 }
 
-pub async fn require_permission(
-    pool: &sqlx::SqlitePool,
+pub fn require_permission(
+    pool: &SqliteDb,
+    config: &AppConfig,
     headers: &HeaderMap,
     permission: &str,
 ) -> Result<AuthUser, ApiError> {
-    let user = require_auth(pool, headers).await?;
-    if !has_permission(pool, &user, permission).await? {
+    let user = require_auth(pool, headers)?;
+    if !has_permission(config, &user, permission) {
         return Err(ApiError::Forbidden);
     }
     Ok(user)
 }
 
-pub async fn require_auth(
-    pool: &sqlx::SqlitePool,
-    headers: &HeaderMap,
-) -> Result<AuthUser, ApiError> {
-    current_auth(pool, headers)
-        .await?
-        .ok_or(ApiError::Unauthorized)
+pub fn require_auth(pool: &SqliteDb, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
+    current_auth(pool, headers)?.ok_or(ApiError::Unauthorized)
 }
 
 #[allow(dead_code)]
-pub async fn require_admin(
-    pool: &sqlx::SqlitePool,
-    headers: &HeaderMap,
-) -> Result<AuthUser, ApiError> {
-    let user = require_auth(pool, headers).await?;
+pub fn require_admin(pool: &SqliteDb, headers: &HeaderMap) -> Result<AuthUser, ApiError> {
+    let user = require_auth(pool, headers)?;
     if user.role != "super_admin" {
         return Err(ApiError::Forbidden);
     }
@@ -169,37 +149,33 @@ pub fn require_csrf(headers: &HeaderMap, user: &AuthUser) -> Result<(), ApiError
     Ok(())
 }
 
-pub async fn create_session(
-    pool: &sqlx::SqlitePool,
-    member_id: &str,
-) -> Result<(String, String), ApiError> {
+pub fn create_session(pool: &SqliteDb, member_id: &str) -> Result<(String, String), ApiError> {
     let token = random_hex(32);
     let csrf_token = random_hex(24);
     let now = Utc::now();
     let expires_at = (now + ChronoDuration::days(SESSION_DAYS)).to_rfc3339();
-    sqlx::query(
+    let conn = pool.lock();
+    conn.execute(
         "INSERT INTO sessions (token_hash, member_id, csrf_token, expires_at, created_at)
          VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(hash_token(&token))
-    .bind(member_id)
-    .bind(&csrf_token)
-    .bind(expires_at)
-    .bind(now.to_rfc3339())
-    .execute(pool)
-    .await?;
+        params![
+            hash_token(&token),
+            member_id,
+            &csrf_token,
+            expires_at,
+            now.to_rfc3339(),
+        ],
+    )?;
     Ok((token, csrf_token))
 }
 
-pub async fn delete_session(
-    pool: &sqlx::SqlitePool,
-    headers: &HeaderMap,
-) -> Result<(), ApiError> {
+pub fn delete_session(pool: &SqliteDb, headers: &HeaderMap) -> Result<(), ApiError> {
     if let Some(token) = cookie_value(headers, SESSION_COOKIE) {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
-            .bind(hash_token(&token))
-            .execute(pool)
-            .await?;
+        let conn = pool.lock();
+        conn.execute(
+            "DELETE FROM sessions WHERE token_hash = ?",
+            params![hash_token(&token)],
+        )?;
     }
     Ok(())
 }

@@ -233,12 +233,27 @@ async function confirmCrop() {
     ctx.fillRect(0, 0, outW, outH)
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH)
 
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', props.quality)
+    const isBanner = props.aspectRatio >= 2.2
+    const targetBytes = isBanner ? 380 * 1024 : 160 * 1024
+    const initialQuality = isBanner ? 0.84 : 0.86
+    let q = initialQuality
+    let blob: Blob | null = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/webp', q)
     )
+    while (blob && blob.size > targetBytes && q > 0.56) {
+      q = Math.max(0.56, Number((q - 0.08).toFixed(2)))
+      const next = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/webp', q)
+      )
+      if (next) blob = next
+      else break
+    }
     if (!blob) throw new Error('裁剪图片导出失败。')
     const baseName = (props.file?.name || 'cropped').replace(/\.[^.]+$/, '')
-    const croppedFile = new File([blob], `${baseName}-cropped.jpg`, { type: 'image/jpeg' })
+    const ext = blob.type === 'image/webp' ? 'webp' : 'jpg'
+    const croppedFile = new File([blob], `${baseName}-cropped.${ext}`, {
+      type: blob.type || 'image/webp'
+    })
     emit('confirm', croppedFile)
   } finally {
     exporting.value = false

@@ -1,4 +1,5 @@
-export type RoleId = 'super_admin' | 'member'
+export type RoleId = 'super_admin' | 'member' | 'guest'
+export type StaffApplicationStatus = 'none' | 'pending' | 'approved' | 'rejected'
 export type ApprovalStatus = 'approved' | 'pending' | 'rejected'
 export type CopyStatus = 'pending' | 'copying' | 'done'
 export type CardType = 'SD' | 'TF'
@@ -18,6 +19,7 @@ export type NotificationType =
 export interface Member {
   id: string
   name: string
+  nickname?: string
   studentId: string
   avatar: string | null
   banner?: string | null
@@ -26,6 +28,8 @@ export interface Member {
   role: RoleId
   isRegistered: boolean
   approvalStatus: ApprovalStatus
+  staffApplicationStatus?: StaffApplicationStatus
+  profileReviewed?: boolean
   bio: string
   equipmentModelIds: string[]
   createdAt: string
@@ -63,6 +67,7 @@ export interface NoteSummary {
   isPinned: boolean
   isFeatured: boolean
   isLocked: boolean
+  isPublic?: boolean
   viewCount: number
   activityId?: string | null
   externalVideoUrl?: string | null
@@ -222,6 +227,7 @@ export interface PermissionDefinition {
 export interface RegistrationSettings {
   mode: RegistrationMode
   inviteCode?: string | null
+  inviteCodes?: string[]
 }
 
 export interface PublicMemberProfile {
@@ -299,6 +305,7 @@ export interface AdminYunoPassCreateUserInput {
   password?: string
   emailVerified?: boolean
   avatarUrl?: string
+  bannerUrl?: string
   bindMemberId?: string
 }
 
@@ -309,6 +316,7 @@ export interface AdminYunoPassUserPatch {
   password?: string
   emailVerified?: boolean
   avatarUrl?: string
+  bannerUrl?: string
 }
 
 export interface BootstrapData {

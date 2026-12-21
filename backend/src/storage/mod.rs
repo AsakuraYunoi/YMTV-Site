@@ -25,26 +25,26 @@ pub struct R2Storage {
 
 impl R2Storage {
     pub fn from_settings(settings: &StorageSettings) -> Self {
-        let endpoint = settings.r2_endpoint.trim().trim_end_matches('/').to_string();
-        let access_key = settings.r2_access_key_id.trim().to_string();
-        let secret_key = settings.r2_secret_access_key.trim().to_string();
-        let region = if settings.r2_region.trim().is_empty() {
+        let endpoint = settings.endpoint.trim().trim_end_matches('/').to_string();
+        let access_key = settings.access_key_id.trim().to_string();
+        let secret_key = settings.secret_access_key.trim().to_string();
+        let region = if settings.region.trim().is_empty() {
             "auto".to_string()
         } else {
-            settings.r2_region.trim().to_string()
+            settings.region.trim().to_string()
         };
-        let bucket = if settings.r2_bucket.trim().is_empty() {
+        let bucket = if settings.bucket.trim().is_empty() {
             "ymtv-data".to_string()
         } else {
-            settings.r2_bucket.trim().to_string()
+            settings.bucket.trim().to_string()
         };
-        let site_resource_bucket = if settings.r2_site_resource_bucket.trim().is_empty() {
+        let site_resource_bucket = if settings.site_resource_bucket.trim().is_empty() {
             bucket.clone()
         } else {
-            settings.r2_site_resource_bucket.trim().to_string()
+            settings.site_resource_bucket.trim().to_string()
         };
         let public_base_url = {
-            let trimmed = settings.r2_public_base_url.trim().trim_end_matches('/');
+            let trimmed = settings.public_url.trim().trim_end_matches('/');
             if trimmed.is_empty() {
                 None
             } else {
@@ -52,7 +52,11 @@ impl R2Storage {
             }
         };
 
-        let client = if !endpoint.is_empty() && !access_key.is_empty() && !secret_key.is_empty() {
+        let client = if settings.is_s3_enabled()
+            && !endpoint.is_empty()
+            && !access_key.is_empty()
+            && !secret_key.is_empty()
+        {
             let creds = Credentials::new(access_key, secret_key, None, None, "r2");
             let s3_cfg = S3ConfigBuilder::new()
                 .behavior_version_latest()
@@ -63,7 +67,9 @@ impl R2Storage {
                 .build();
             Some(Client::from_conf(s3_cfg))
         } else {
-            tracing::warn!("R2 credentials/endpoint not configured; R2 presign & object operations will be unavailable");
+            if settings.is_s3_enabled() {
+                tracing::warn!("S3/R2 storage mode is enabled but credentials/endpoint are incomplete; falling back to local disk");
+            }
             None
         };
 

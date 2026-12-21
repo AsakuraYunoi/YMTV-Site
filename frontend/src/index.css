@@ -425,6 +425,127 @@
     @apply border-b border-line bg-canvas py-2 text-[12px] font-semibold text-ink;
   }
 
+  /* ==========================================================================
+   * Admin Shell Theme & Softer Card System (scoped so public site stays crisp)
+   * ========================================================================== */
+  .admin-shell {
+    --bg-base-rgb: 244 246 250;
+    --canvas-rgb: 244 246 250;
+    --surface-rgb: 255 255 255;
+    --mist-rgb: 235 239 246;
+    --ink-rgb: 22 27 38;
+    --muted-rgb: 66 75 94;
+    --faint-rgb: 110 119 138;
+    --line-rgb: 222 227 236;
+    --accent-fill-rgb: 37 99 235;
+    --accent-fill-hover-rgb: 29 78 216;
+    --accent-text-rgb: 37 99 235;
+    --admin-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 16px rgba(15, 23, 42, 0.03);
+    --admin-card-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.06), 0 10px 28px rgba(15, 23, 42, 0.05);
+    --admin-card-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    background-color: rgb(var(--canvas-rgb));
+  }
+
+  :root.dark .admin-shell {
+    --bg-base-rgb: 13 15 20;
+    --canvas-rgb: 13 15 20;
+    --surface-rgb: 22 25 33;
+    --mist-rgb: 32 37 49;
+    --ink-rgb: 237 240 247;
+    --muted-rgb: 186 194 210;
+    --faint-rgb: 131 141 160;
+    --line-rgb: 46 53 68;
+    --accent-fill-rgb: 59 130 246;
+    --accent-fill-hover-rgb: 96 165 250;
+    --accent-text-rgb: 96 165 250;
+    --admin-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    --admin-card-shadow-hover: 0 6px 22px rgba(0, 0, 0, 0.38);
+    --admin-card-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) .admin-shell {
+      --bg-base-rgb: 13 15 20;
+      --canvas-rgb: 13 15 20;
+      --surface-rgb: 22 25 33;
+      --mist-rgb: 32 37 49;
+      --ink-rgb: 237 240 247;
+      --muted-rgb: 186 194 210;
+      --faint-rgb: 131 141 160;
+      --line-rgb: 46 53 68;
+      --accent-fill-rgb: 59 130 246;
+      --accent-fill-hover-rgb: 96 165 250;
+      --accent-text-rgb: 96 165 250;
+      --admin-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+      --admin-card-shadow-hover: 0 6px 22px rgba(0, 0, 0, 0.38);
+      --admin-card-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+  }
+
+  .admin-shell .glass-bar {
+    background-color: rgb(var(--canvas-rgb) / 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgb(var(--line-rgb) / 0.55);
+  }
+
+  .admin-card {
+    background-color: rgb(var(--surface-rgb));
+    border: 1px solid rgb(var(--line-rgb) / 0.6);
+    border-radius: 18px;
+    box-shadow: var(--admin-card-inset), var(--admin-card-shadow);
+  }
+
+  .admin-card-interactive {
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .admin-card-interactive:hover {
+    transform: translateY(-1px);
+    border-color: rgb(var(--accent-fill-rgb) / 0.38);
+    box-shadow: var(--admin-card-inset), var(--admin-card-shadow-hover);
+  }
+
+  .admin-card-interactive:active {
+    transform: translateY(0);
+  }
+
+  .admin-shell .admin-table th {
+    background-color: rgb(var(--canvas-rgb) / 0.55);
+    border-bottom: 1px solid rgb(var(--line-rgb) / 0.55);
+    padding-left: 12px;
+    padding-right: 12px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+
+  .admin-shell .admin-table td {
+    border-bottom: 1px solid rgb(var(--line-rgb) / 0.35);
+    padding: 13px 12px;
+  }
+
+  .admin-shell .admin-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .admin-shell .admin-table tbody tr:hover {
+    background-color: rgb(var(--mist-rgb) / 0.45);
+  }
+
+  .admin-shell .field-input {
+    border-color: rgb(var(--line-rgb) / 0.8);
+    background-color: rgb(var(--surface-rgb));
+  }
+
+  .admin-shell .btn-secondary {
+    border-color: rgb(var(--line-rgb) / 0.8);
+  }
+
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;

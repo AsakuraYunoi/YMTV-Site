@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
+import { validateLoginIdentifier } from '../lib/yunopass'
 
 const props = withDefaults(
   defineProps<{
@@ -31,30 +32,33 @@ function onPasswordInput() {
 
 async function handleSubmit() {
   error.value = ''
-  const trimmed = identifier.value.trim()
-  if (!trimmed) {
-    error.value = '请输入邮箱或 7 位数字学籍号。'
+  const idCheck = validateLoginIdentifier(identifier.value)
+  if (!idCheck.ok || !idCheck.value) {
+    error.value = idCheck.error || '请输入有效的邮箱地址或用户名。'
     return
   }
-  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
-  const isStudentId = /^\d{7}$/.test(trimmed)
-  if (!isEmail && !isStudentId) {
-    error.value = '请输入有效的邮箱地址或 7 位数字学籍号。'
-    return
-  }
+  const trimmed = idCheck.value
   if (!password.value) {
     error.value = '请输入密码。'
     return
   }
   submitting.value = true
   try {
-    await store.loginWithYunoPass(trimmed, password.value)
+    if (/^\d{7}$/.test(trimmed)) {
+      try {
+        await store.login(trimmed, password.value)
+      } catch {
+        await store.loginWithYunoPass(trimmed, password.value)
+      }
+    } else {
+      await store.loginWithYunoPass(trimmed, password.value)
+    }
     if (props.adminOnly && !store.isAdmin) {
       await store.logout()
       error.value = '该账号没有运营管理后台权限。'
       return
     }
-    await router.replace(props.redirectTo.startsWith('/') ? props.redirectTo : '/')
+    await router.replace(props.redirectTo.startsWith('/') && !props.redirectTo.startsWith('//') && !props.redirectTo.startsWith('/\\') ? props.redirectTo : '/')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '登录失败，请稍后再试。'
   } finally {
@@ -66,7 +70,7 @@ async function handleSubmit() {
 <template>
   <form @submit.prevent="handleSubmit">
     <label class="block">
-      <span class="mb-2 block text-xs font-medium text-ink">邮箱或学籍号</span>
+      <span class="mb-2 block text-xs font-medium text-ink">邮箱或用户名</span>
       <div class="relative">
         <FontAwesomeIcon
           icon="id-card"
@@ -76,9 +80,9 @@ async function handleSubmit() {
         <input
           v-model="identifier"
           type="text"
-          placeholder="请输入邮箱或 7 位学籍号"
+          placeholder="请输入邮箱或用户名（也支持学籍号）"
           autocomplete="username"
-          aria-label="邮箱或学籍号"
+          aria-label="邮箱或用户名"
           class="field-input pl-9"
           @input="onIdentifierInput"
         />

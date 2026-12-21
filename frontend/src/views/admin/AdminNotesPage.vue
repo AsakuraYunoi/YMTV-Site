@@ -280,7 +280,7 @@ async function submitCompose() {
         }
         poster = posterSource
           ? await store.upload(await compressImageFile(posterSource, 1600, 0.86))
-          : '/api/site-resource/assets/note-clouds.jpg'
+          : '/api/site-resource/assets/note-clouds.webp'
         mediaSrc = await store.upload(videoFile.value)
       } else if (composeMediaKind.value === 'video' && videoFile.value) {
         mediaType = 'video'
@@ -291,7 +291,7 @@ async function submitCompose() {
         }
         poster = posterSource
           ? await store.upload(await compressImageFile(posterSource, 1600, 0.84))
-          : '/api/site-resource/assets/note-clouds.jpg'
+          : '/api/site-resource/assets/note-clouds.webp'
       } else if (imageItems.value.length > 0) {
         mediaType = 'image'
         const uploaded: string[] = []

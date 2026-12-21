@@ -1,10 +1,13 @@
 use std::sync::OnceLock;
 
 use chrono::Utc;
+use rusqlite::{params, TransactionBehavior};
 use serde::Deserialize;
-use sqlx::SqlitePool;
 
-use crate::models::{EquipmentBrand, PermissionDefinition, RoleDefinition};
+use crate::{
+    db::SqliteDb,
+    models::{CarouselSlideDto, EquipmentBrand, PermissionDefinition, RoleDefinition},
+};
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -43,22 +46,10 @@ struct SeedActivity {
 
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
-struct SeedCarousel {
-    id: String,
-    image: String,
-    title: String,
-    summary: String,
-    link: String,
-    online: bool,
-    order: i64,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
 struct SeedData {
     members: Vec<SeedMember>,
     activities: Vec<SeedActivity>,
-    carousel: Vec<SeedCarousel>,
+    carousel: Vec<CarouselSlideDto>,
     roles: Vec<RoleDefinition>,
     permissions: Vec<PermissionDefinition>,
     role_permissions: std::collections::HashMap<String, Vec<String>>,
@@ -91,150 +82,81 @@ pub fn default_equipment() -> Vec<EquipmentBrand> {
     equipment_catalog().clone()
 }
 
+pub fn default_carousel() -> Vec<CarouselSlideDto> {
+    seed_data().carousel.clone()
+}
+
 pub fn default_role_permissions() -> std::collections::HashMap<String, Vec<String>> {
     seed_data().role_permissions.clone()
 }
 
-pub async fn ensure_seed(pool: &SqlitePool) -> anyhow::Result<()> {
+pub fn ensure_seed(pool: &SqliteDb) -> anyhow::Result<()> {
     let data = seed_data();
-    let member_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM members")
-        .fetch_one(pool)
-        .await?;
+    let mut conn = pool.lock();
+    let member_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM members", [], |row| row.get(0))?;
     if member_count == 0 {
-        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for member in &data.members {
             let equipment = serde_json::to_string(&member.equipment_model_ids)?;
-            sqlx::query(
+            transaction.execute(
                 "INSERT OR IGNORE INTO members
                  (id, student_id, name, password_hash, avatar_url, cohort, direction, role, is_registered, bio, equipment_model_ids, created_at)
                  VALUES (?, NULL, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?)",
-            )
-            .bind(&member.id)
-            .bind(&member.name)
-            .bind(&member.avatar)
-            .bind(member.cohort)
-            .bind(&member.direction)
-            .bind(&member.role)
-            .bind(&member.bio)
-            .bind(equipment)
-            .bind(&member.created_at)
-            .execute(&mut *transaction)
-            .await?;
+                params![
+                    &member.id,
+                    &member.name,
+                    &member.avatar,
+                    member.cohort,
+                    &member.direction,
+                    &member.role,
+                    &member.bio,
+                    equipment,
+                    &member.created_at,
+                ],
+            )?;
         }
         for activity in &data.activities {
-            sqlx::query(
+            transaction.execute(
                 "INSERT OR IGNORE INTO activities
                  (id, name, date, location, copy_status, history_card_count, created_by, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, 'm23', ?)",
-            )
-            .bind(&activity.id)
-            .bind(&activity.name)
-            .bind(&activity.date)
-            .bind(&activity.location)
-            .bind(&activity.copy_status)
-            .bind(activity.history_card_count)
-            .bind(&activity.created_at)
-            .execute(&mut *transaction)
-            .await?;
+                params![
+                    &activity.id,
+                    &activity.name,
+                    &activity.date,
+                    &activity.location,
+                    &activity.copy_status,
+                    activity.history_card_count,
+                    &activity.created_at,
+                ],
+            )?;
             for member_id in &activity.crew.photography {
-                sqlx::query(
+                transaction.execute(
                     "INSERT OR IGNORE INTO activity_crew (activity_id, member_id, role) VALUES (?, ?, 'photography')",
-                )
-                .bind(&activity.id)
-                .bind(member_id)
-                .execute(&mut *transaction)
-                .await?;
+                    params![&activity.id, member_id],
+                )?;
             }
             for member_id in &activity.crew.videography {
-                sqlx::query(
+                transaction.execute(
                     "INSERT OR IGNORE INTO activity_crew (activity_id, member_id, role) VALUES (?, ?, 'videography')",
-                )
-                .bind(&activity.id)
-                .bind(member_id)
-                .execute(&mut *transaction)
-                .await?;
+                    params![&activity.id, member_id],
+                )?;
             }
             for member_id in &activity.crew.drone {
-                sqlx::query(
+                transaction.execute(
                     "INSERT OR IGNORE INTO activity_crew (activity_id, member_id, role) VALUES (?, ?, 'drone')",
-                )
-                .bind(&activity.id)
-                .bind(member_id)
-                .execute(&mut *transaction)
-                .await?;
+                    params![&activity.id, member_id],
+                )?;
             }
         }
-        transaction.commit().await?;
+        transaction.commit()?;
     }
 
-    let carousel_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM carousel_slides")
-        .fetch_one(pool)
-        .await?;
-    if carousel_count == 0 {
-        for slide in &data.carousel {
-            sqlx::query(
-                "INSERT OR IGNORE INTO carousel_slides
-                 (id, title, summary, image_url, link, online, \"order\", created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&slide.id)
-            .bind(&slide.title)
-            .bind(&slide.summary)
-            .bind(&slide.image)
-            .bind(&slide.link)
-            .bind(if slide.online { 1 } else { 0 })
-            .bind(slide.order)
-            .bind(Utc::now().to_rfc3339())
-            .execute(pool)
-            .await?;
-        }
-    }
+    // 轮播图、角色权限、注册模式、邀请码、论坛板块/标签与设备目录已统一迁移至 config.yaml
 
-    for (role, permission_ids) in &data.role_permissions {
-        sqlx::query("INSERT OR IGNORE INTO role_permissions (role, permission_ids) VALUES (?, ?)")
-            .bind(role)
-            .bind(serde_json::to_string(permission_ids)?)
-            .execute(pool)
-            .await?;
-    }
-
-    let equipment_exists: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'equipment_catalog'")
-            .fetch_optional(pool)
-            .await?;
-    if equipment_exists.is_none() {
-        sqlx::query("INSERT INTO site_settings (key, value, updated_at) VALUES ('equipment_catalog', ?, ?)")
-            .bind(serde_json::to_string(equipment_catalog())?)
-            .bind(Utc::now().to_rfc3339())
-            .execute(pool)
-            .await?;
-    }
-
-    let reg_mode_exists: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'registration_mode'")
-            .fetch_optional(pool)
-            .await?;
-    if reg_mode_exists.is_none() {
-        sqlx::query("INSERT INTO site_settings (key, value, updated_at) VALUES ('registration_mode', 'open', ?)")
-            .bind(Utc::now().to_rfc3339())
-            .execute(pool)
-            .await?;
-    }
-
-    let reg_code_exists: Option<(String,)> =
-        sqlx::query_as("SELECT value FROM site_settings WHERE key = 'registration_invite_code'")
-            .fetch_optional(pool)
-            .await?;
-    if reg_code_exists.is_none() {
-        sqlx::query("INSERT INTO site_settings (key, value, updated_at) VALUES ('registration_invite_code', 'YMTV2026', ?)")
-            .bind(Utc::now().to_rfc3339())
-            .execute(pool)
-            .await?;
-    }
-
-    let gear_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM station_gear")
-        .fetch_one(pool)
-        .await?;
+    let gear_count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM station_gear", [], |row| row.get(0))?;
     if gear_count == 0 {
         let now = Utc::now().to_rfc3339();
         let defaults = [
@@ -245,18 +167,11 @@ pub async fn ensure_seed(pool: &SqlitePool) -> anyhow::Result<()> {
             ("gear-drone-01", "DJI Air 3 畅飞套装", "航拍无人机", "YMTV-DRN-01", "需航拍飞手资质并提前向指导老师报备")
         ];
         for (id, name, category, code, notes) in defaults {
-            sqlx::query(
+            conn.execute(
                 "INSERT OR IGNORE INTO station_gear (id, name, category, asset_code, status, notes, created_at)
                  VALUES (?, ?, ?, ?, 'available', ?, ?)",
-            )
-            .bind(id)
-            .bind(name)
-            .bind(category)
-            .bind(code)
-            .bind(notes)
-            .bind(&now)
-            .execute(pool)
-            .await?;
+                params![id, name, category, code, notes, &now],
+            )?;
         }
     }
 

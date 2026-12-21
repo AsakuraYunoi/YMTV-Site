@@ -40,7 +40,8 @@ import {
   fetchRuntimeConfig as yunopassFetchRuntimeConfig,
   isPlaceholderEmail,
   passwordLogin as yunopassPasswordLogin,
-  registerWithEmail as yunopassRegisterWithEmail
+  registerWithEmail as yunopassRegisterWithEmail,
+  setYunoPassUnauthorizedHandler
 } from '../lib/yunopass'
 
 const DEFAULT_YUNOPASS_CONFIG: YunoPassConfig = {
@@ -74,8 +75,8 @@ const EMPTY_BOOTSTRAP: BootstrapData = {
   carousel: [],
   roles: [],
   permissions: [],
-  rolePermissions: { super_admin: [], member: [] },
-  registrationSettings: { mode: 'open', inviteCode: null },
+  rolePermissions: { super_admin: [], member: [], guest: [] },
+  registrationSettings: { mode: 'open', inviteCode: null, inviteCodes: [] },
   bookmarkedNoteIds: [],
   csrfToken: null,
   isAdmin: false
@@ -98,8 +99,8 @@ export const useAppStore = defineStore('app', () => {
   const carousel = ref<CarouselSlide[]>([])
   const roles = ref<RoleDefinition[]>([])
   const permissions = ref<PermissionDefinition[]>([])
-  const rolePermissions = ref<Record<RoleId, string[]>>({ super_admin: [], member: [] })
-  const registrationSettings = ref<RegistrationSettings>({ mode: 'open', inviteCode: null })
+  const rolePermissions = ref<Record<RoleId, string[]>>({ super_admin: [], member: [], guest: [] })
+  const registrationSettings = ref<RegistrationSettings>({ mode: 'open', inviteCode: null, inviteCodes: [] })
   const forumBoards = ref<ForumBoardDef[]>([...DEFAULT_FORUM_BOARDS])
   const forumCategories = ref<string[]>([...CATEGORIES])
   const bookmarkedNoteIds = ref<string[]>([])
@@ -125,6 +126,11 @@ export const useAppStore = defineStore('app', () => {
     if (!user || !user.yunopassId) return false
     return isPlaceholderEmail(user.email) || !user.emailVerified
   })
+  const needsProfileReview = computed(() => {
+    const user = currentUser.value
+    if (!user || !user.yunopassId) return false
+    return user.profileReviewed === false
+  })
 
   function setYunoPassToken(token: string) {
     yunopassToken.value = token
@@ -138,6 +144,10 @@ export const useAppStore = defineStore('app', () => {
       // ignore storage quota / private mode errors
     }
   }
+
+  setYunoPassUnauthorizedHandler(() => {
+    setYunoPassToken('')
+  })
 
   async function loadYunoPassRuntimeConfig(force = false) {
     if (yunopassRuntimeLoaded.value && !force) return
@@ -201,8 +211,8 @@ export const useAppStore = defineStore('app', () => {
     carousel.value = data.carousel ?? []
     roles.value = data.roles ?? []
     permissions.value = data.permissions ?? []
-    rolePermissions.value = data.rolePermissions ?? { super_admin: [], member: [] }
-    registrationSettings.value = data.registrationSettings ?? { mode: 'open', inviteCode: null }
+    rolePermissions.value = data.rolePermissions ?? { super_admin: [], member: [], guest: [] }
+    registrationSettings.value = data.registrationSettings ?? { mode: 'open', inviteCode: null, inviteCodes: [] }
     forumBoards.value =
       data.forumBoards && data.forumBoards.length > 0
         ? data.forumBoards
@@ -429,27 +439,35 @@ export const useAppStore = defineStore('app', () => {
     email: string
     code: string
     password: string
-    name: string
-    studentId: string
-    cohort: number
-    position: string
+    username?: string
+    nickname: string
+    applyForStaff?: boolean
+    name?: string
+    studentId?: string
+    cohort?: number
+    position?: string
     inviteCode?: string
   }) {
     const authRes = await yunopassRegisterWithEmail(yunopassConfig.value, {
       email: payload.email,
       code: payload.code,
       password: payload.password,
-      nickname: payload.name
+      nickname: payload.nickname,
+      username: payload.username
     })
     setYunoPassToken(authRes.token)
     const exchangeRes = await apiRequest<{
       ok: boolean
       pendingApproval?: boolean
+      staffPending?: boolean
       needsEmailBind?: boolean
+      needsProfileReview?: boolean
     }>('/api/auth/yunopass/exchange', {
       method: 'POST',
       body: {
         token: authRes.token,
+        nickname: payload.nickname,
+        applyForStaff: Boolean(payload.applyForStaff),
         studentId: payload.studentId,
         name: payload.name,
         cohort: payload.cohort,
@@ -458,11 +476,15 @@ export const useAppStore = defineStore('app', () => {
       }
     })
     if (exchangeRes.pendingApproval) {
-      return { pendingApproval: true as const }
+      return { pendingApproval: true as const, staffPending: false as const }
     }
     const data = await bootstrap(true)
     if (!data.currentUserId) throw new Error('注册成功但没有建立登录会话。')
-    return { pendingApproval: false as const, data }
+    return {
+      pendingApproval: false as const,
+      staffPending: Boolean(exchangeRes.staffPending),
+      data
+    }
   }
 
   async function syncYunoPassEmail() {
@@ -475,6 +497,17 @@ export const useAppStore = defineStore('app', () => {
       csrfToken: csrfToken.value
     })
     await bootstrap(true)
+  }
+
+  async function syncYunoPassProfile() {
+    const res = await apiRequest<{ ok: boolean; synced: boolean }>('/api/auth/yunopass/sync-profile', {
+      method: 'POST',
+      csrfToken: csrfToken.value
+    })
+    if (res.synced) {
+      await bootstrap(true)
+    }
+    return res.synced
   }
 
   async function logout() {
@@ -497,8 +530,49 @@ export const useAppStore = defineStore('app', () => {
     banner?: string
     cohort?: number
     bio?: string
+    nickname?: string
   }) {
     await mutate('/api/profile', 'PATCH', patch)
+  }
+
+  async function uploadProfileMedia(kind: 'avatar' | 'banner', file: File): Promise<string> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await apiRequest<{ url: string; syncedToYunoPass?: boolean }>(
+      `/api/profile/${kind}`,
+      {
+        method: 'POST',
+        formData,
+        csrfToken: csrfToken.value
+      }
+    )
+    await bootstrap(true)
+    return res.url
+  }
+
+  async function applyStaff(payload: {
+    studentId: string
+    name: string
+    cohort: number
+    position: string
+    inviteCode?: string
+  }) {
+    return mutate<{ ok: boolean; role: RoleId; staffApplicationStatus: string }>(
+      '/api/profile/apply-staff',
+      'POST',
+      payload
+    )
+  }
+
+  async function completeOnboarding(payload: {
+    nickname: string
+    studentId?: string
+  }) {
+    return mutate<{ ok: boolean }>(
+      '/api/profile/complete-onboarding',
+      'POST',
+      payload
+    )
   }
 
   async function changePassword(currentPassword: string, newPassword: string) {
@@ -520,6 +594,7 @@ export const useAppStore = defineStore('app', () => {
     poster: string
     activityId?: string | null
     externalVideoUrl?: string | null
+    isPublic?: boolean
   }) {
     const result = await mutate<{ id: string }>('/api/notes', 'POST', payload)
     return result.id
@@ -534,6 +609,7 @@ export const useAppStore = defineStore('app', () => {
       content?: string
       activityId?: string | null
       externalVideoUrl?: string | null
+      isPublic?: boolean
     }
   ) {
     await mutate(`/api/notes/${encodeURIComponent(id)}`, 'PATCH', payload)
@@ -822,10 +898,15 @@ export const useAppStore = defineStore('app', () => {
     return mutate<{ ok: boolean }>(`/api/admin/yunopass/users/${encodeURIComponent(yunopassId)}`, 'DELETE', undefined, true)
   }
 
-  async function updateRegistrationSettings(mode: RegistrationMode, inviteCode?: string) {
+  async function updateRegistrationSettings(
+    mode: RegistrationMode,
+    inviteCode?: string,
+    inviteCodes?: string[]
+  ) {
     await mutate('/api/admin/registration-settings', 'PUT', {
       mode,
-      ...(inviteCode !== undefined ? { inviteCode } : {})
+      ...(inviteCode !== undefined ? { inviteCode } : {}),
+      ...(inviteCodes !== undefined ? { inviteCodes } : {})
     })
   }
 
@@ -931,6 +1012,7 @@ export const useAppStore = defineStore('app', () => {
     register,
     registerWithYunoPass,
     syncYunoPassEmail,
+    syncYunoPassProfile,
     setYunoPassToken,
     loadYunoPassRuntimeConfig,
     yunopassConfig,
@@ -938,8 +1020,12 @@ export const useAppStore = defineStore('app', () => {
     yunopassTurnstileEnabled,
     yunopassToken,
     needsEmailBind,
+    needsProfileReview,
+    applyStaff,
+    completeOnboarding,
     logout,
     updateProfile,
+    uploadProfileMedia,
     changePassword,
     updateEquipment,
     createNote,

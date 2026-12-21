@@ -9,14 +9,14 @@ use tempfile::tempdir;
 use tower::ServiceExt;
 use ymtv_server_lib::{config::AppConfig, create_app, db, seed, AppState};
 
-async fn build_test_app() -> (axum::Router, tempfile::TempDir) {
+fn build_test_app() -> (axum::Router, tempfile::TempDir) {
     let dir = tempdir().expect("create temp dir");
     let db_path = dir.path().join("ymtv.sqlite");
     let uploads_dir = dir.path().join("userdata");
     std::fs::create_dir_all(&uploads_dir).expect("create uploads dir");
 
-    let pools = db::connect(&db_path).await.expect("connect sqlite");
-    seed::ensure_seed(&pools.write).await.expect("seed db");
+    let pools = db::connect(&db_path).expect("connect sqlite");
+    seed::ensure_seed(&pools.write).expect("seed db");
 
     let mut cfg = AppConfig::default();
     cfg.server.data_dir = dir.path().to_string_lossy().to_string();
@@ -31,7 +31,7 @@ async fn build_test_app() -> (axum::Router, tempfile::TempDir) {
 
 #[tokio::test]
 async fn health_check_and_security_headers() {
-    let (app, _dir) = build_test_app().await;
+    let (app, _dir) = build_test_app();
 
     let res = app
         .oneshot(
@@ -64,7 +64,7 @@ async fn health_check_and_security_headers() {
 
 #[tokio::test]
 async fn cors_whitelist_enforced() {
-    let (app, _dir) = build_test_app().await;
+    let (app, _dir) = build_test_app();
 
     let allowed = app
         .clone()
@@ -103,7 +103,7 @@ async fn cors_whitelist_enforced() {
 
 #[tokio::test]
 async fn standalone_fallback_when_dist_missing() {
-    let (app, _dir) = build_test_app().await;
+    let (app, _dir) = build_test_app();
 
     let res = app
         .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())

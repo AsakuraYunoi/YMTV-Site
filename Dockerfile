@@ -16,7 +16,6 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock* ./
 COPY backend/Cargo.toml ./backend/
 COPY backend/src/ ./backend/src/
-COPY backend/migrations/ ./backend/migrations/
 COPY backend/seed/ ./backend/seed/
 COPY backend/tests/ ./backend/tests/
 RUN cargo build --release --bin ymtv-server

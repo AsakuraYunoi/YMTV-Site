@@ -777,7 +777,7 @@ watch(
       <!-- Tile 1: 交流论坛（校园操场与教学楼） -->
       <div v-reveal v-squircle="24" class="relative flex min-h-[192px] flex-col justify-between overflow-hidden bg-black px-4 py-5 text-center text-white md:min-h-[448px] md:px-8 md:py-12">
         <img
-          src="/api/site-resource/images/tiles/tile-forum.jpg"
+          src="/api/site-resource/images/tiles/tile-forum.webp"
           alt=""
           aria-hidden="true"
           loading="lazy"
@@ -833,7 +833,7 @@ watch(
       <!-- Tile 2: 活动进程（609 录播室） -->
       <div v-reveal="80" v-squircle="24" class="relative flex min-h-[192px] flex-col justify-between overflow-hidden bg-black px-4 py-5 text-center text-white md:min-h-[448px] md:px-8 md:py-12">
         <img
-          src="/api/site-resource/images/tiles/tile-activities.jpg"
+          src="/api/site-resource/images/tiles/tile-activities.webp"
           alt=""
           aria-hidden="true"
           loading="lazy"
@@ -1028,7 +1028,7 @@ watch(
         class="relative flex min-h-[192px] flex-col justify-between overflow-hidden bg-black px-4 py-5 text-center text-white md:min-h-[448px] md:px-8 md:py-12"
       >
         <img
-          src="/api/site-resource/images/tiles/tile-gear.jpg"
+          src="/api/site-resource/images/tiles/tile-gear.webp"
           alt=""
           aria-hidden="true"
           loading="lazy"
@@ -1220,7 +1220,7 @@ watch(
       <!-- Tile 4: 关于 YMTV（盛夏云海） -->
       <div v-reveal="80" v-squircle="24" class="relative flex min-h-[192px] flex-col justify-between overflow-hidden bg-black px-4 py-5 text-center text-white md:min-h-[448px] md:px-8 md:py-12">
         <img
-          src="/api/site-resource/images/tiles/tile-about.jpg"
+          src="/api/site-resource/images/tiles/tile-about.webp"
           alt=""
           aria-hidden="true"
           loading="lazy"

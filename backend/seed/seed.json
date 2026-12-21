@@ -17,7 +17,7 @@
   "carousel": [
     {
       "id": "slide-poster",
-      "image": "/api/site-resource/assets/carousel-poster.jpg",
+      "image": "/api/site-resource/assets/carousel-poster.webp",
       "title": "当你推开609的门——",
       "summary": "我们齐心协力 无限进步",
       "link": "/share",
@@ -26,7 +26,7 @@
     },
     {
       "id": "slide-moon",
-      "image": "/api/site-resource/assets/carousel-moon.jpg",
+      "image": "/api/site-resource/assets/carousel-moon.webp",
       "title": "用镜头记录校园风光",
       "summary": "夜色里的教学楼与一轮明月，是我们镜头中最熟悉的校园日常。",
       "link": "/share",
@@ -35,7 +35,7 @@
     },
     {
       "id": "slide-clouds",
-      "image": "/api/site-resource/assets/carousel-clouds.jpg",
+      "image": "/api/site-resource/assets/carousel-clouds.webp",
       "title": "慢观云卷云舒",
       "summary": "抬起头看看盛夏的积云，让脚步慢下来，等一场云卷云舒。",
       "link": "/share",
@@ -53,6 +53,11 @@
       "id": "member",
       "name": "电视台成员",
       "description": "参与作品交流与拍摄活动，维护本人的作品、设备与储存卡信息。"
+    },
+    {
+      "id": "guest",
+      "name": "游客",
+      "description": "可浏览对游客公开的作品并点赞、评论、收藏，不可发帖或参与台内管理。"
     }
   ],
   "permissions": [
@@ -165,6 +170,9 @@
       "activity.copy_own",
       "equipment.manage_own",
       "storage.manage_own"
+    ],
+    "guest": [
+      "comment.create"
     ]
   }
 }

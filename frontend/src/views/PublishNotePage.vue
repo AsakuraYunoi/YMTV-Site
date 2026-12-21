@@ -67,6 +67,7 @@ const category = ref('')
 const activityId = ref(typeof route.query.activityId === 'string' ? route.query.activityId : '')
 const externalVideoUrl = ref('')
 const content = ref('')
+const isPublic = ref(false)
 const error = ref('')
 const publishing = ref(false)
 
@@ -356,7 +357,7 @@ async function handleSubmit() {
           const compressedCover = await compressImageFile(posterSource, 1600, 0.86)
           poster = await store.upload(compressedCover)
         } else {
-          poster = '/api/site-resource/assets/note-clouds.jpg'
+          poster = '/api/site-resource/assets/note-clouds.webp'
         }
         mediaSrc = await store.upload(videoFile.value)
       } else if (mediaKind.value === 'video' && videoFile.value) {
@@ -374,7 +375,7 @@ async function handleSubmit() {
           const compressedCover = await compressImageFile(posterSource, 1600, 0.84)
           poster = await store.upload(compressedCover)
         } else {
-          poster = '/api/site-resource/assets/note-clouds.jpg'
+          poster = '/api/site-resource/assets/note-clouds.webp'
         }
       } else if (imageItems.value.length > 0) {
         mediaType = 'image'
@@ -405,7 +406,8 @@ async function handleSubmit() {
       mediaUrls,
       poster,
       activityId: activityId.value || null,
-      externalVideoUrl: trimmedExt || null
+      externalVideoUrl: trimmedExt || null,
+      isPublic: isPublic.value
     })
     await router.push(`/share/${noteId}`)
   } catch (caught) {
@@ -773,6 +775,18 @@ onBeforeUnmount(() => {
               />
             </label>
           </div>
+
+          <label class="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-button border border-line/80 bg-canvas px-3.5 py-3 text-xs">
+            <div>
+              <span class="block font-medium text-ink">对游客可见</span>
+              <span class="mt-0.5 block text-[11px] text-faint">开启后，未登录访客和游客账号也能查看这篇帖子（并会对外部隐去真名，仅显示昵称）。</span>
+            </div>
+            <input
+              v-model="isPublic"
+              type="checkbox"
+              class="h-4 w-4 shrink-0 rounded border-line accent-pujiang"
+            />
+          </label>
 
           <p v-if="error" role="alert" class="mt-5 rounded-button border border-danger/25 bg-blush/70 px-3.5 py-2.5 text-xs leading-5 text-[var(--status-danger-text)]">{{ error }}</p>
 

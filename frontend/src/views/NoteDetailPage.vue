@@ -147,7 +147,8 @@ const editForm = ref({
   category: '',
   activityId: '',
   externalVideoUrl: '',
-  content: ''
+  content: '',
+  isPublic: false
 })
 const editError = ref('')
 const editBusy = ref(false)
@@ -391,7 +392,8 @@ function openEditModal() {
     category: note.value.category,
     activityId: note.value.activityId ?? '',
     externalVideoUrl: note.value.externalVideoUrl ?? '',
-    content: note.value.content
+    content: note.value.content,
+    isPublic: Boolean(note.value.isPublic)
   }
   editError.value = ''
   editOpen.value = true
@@ -412,7 +414,8 @@ async function submitEdit() {
       category: editForm.value.category,
       content: editForm.value.content.trim(),
       activityId: editForm.value.activityId || null,
-      externalVideoUrl: editForm.value.externalVideoUrl.trim() || null
+      externalVideoUrl: editForm.value.externalVideoUrl.trim() || null,
+      isPublic: editForm.value.isPublic
     })
     editOpen.value = false
     toast.success('修改已保存')
@@ -1278,6 +1281,13 @@ onBeforeUnmount(() => { clearCommentImage() })
         <label class="block">
           <span class="mb-1.5 block text-[12px] font-medium text-ink">正文</span>
           <textarea v-model="editForm.content" rows="8" maxlength="5000" class="field-input resize-y leading-6" />
+        </label>
+        <label class="flex cursor-pointer items-center justify-between gap-3 rounded-button border border-line/80 bg-canvas px-3.5 py-2.5 text-[12px]">
+          <div>
+            <span class="block font-medium text-ink">对游客可见</span>
+            <span class="mt-0.5 block text-[11px] text-faint">开启后，游客和未登录访客也能浏览（仅显示昵称）。</span>
+          </div>
+          <input v-model="editForm.isPublic" type="checkbox" class="h-4 w-4 shrink-0 rounded border-line accent-pujiang" />
         </label>
         <p v-if="editError" class="text-[12px] text-danger">{{ editError }}</p>
         <div class="flex justify-end gap-2 border-t border-line pt-4">

@@ -26,7 +26,7 @@ pub async fn security_headers_middleware(req: Request, next: Next) -> Response {
         .entry(header::CONTENT_SECURITY_POLICY)
         .or_insert_with(|| {
             HeaderValue::from_static(
-                "default-src 'self'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com https:; media-src 'self' blob: https://*.r2.cloudflarestorage.com https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://*.r2.cloudflarestorage.com https://account.yunoi.online http://localhost:1314 http://127.0.0.1:1314 https://challenges.cloudflare.com; font-src 'self' data:; frame-ancestors 'none'"
+                "default-src 'self'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com https:; media-src 'self' blob: https://*.r2.cloudflarestorage.com https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src 'self' https://challenges.cloudflare.com; connect-src 'self' https://*.r2.cloudflarestorage.com https://account.yunoi.online http://localhost:1314 http://127.0.0.1:1314 https://challenges.cloudflare.com; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
             )
         });
 

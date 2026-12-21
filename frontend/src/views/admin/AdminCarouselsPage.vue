@@ -36,7 +36,7 @@ async function handleImage(slideId: string, event: Event) {
   uploadingId.value = slideId
   try {
     const compressed = await compressImageFile(file, 1920, 0.85)
-    const url = await store.upload(compressed)
+    const url = await store.upload(compressed, 'carousel')
     await store.updateCarousel(slideId, { image: url })
   } catch (caught) {
     window.alert(caught instanceof Error ? caught.message : '图片上传失败。')

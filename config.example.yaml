@@ -1,29 +1,142 @@
-# YMTV 服务配置模板（脱敏）
-# 复制为 config.yaml 并按需修改；敏感密钥也可通过 .env 环境变量覆盖
+# YMTV 站点与后端配置模板（脱敏）
+# 复制为 config.yaml 并按需修改。
+# 数据库仅保存持续更新的业务数据：用户、帖子、评论、活动、借用记录、通知与会话。
+# 除 server.* 与 storage.max_upload_mb 需重启生效外，其余配置均支持后台在线修改与热重载（原子回写并保留注释）。
 
+# 站点品牌与静态资源配置
+site:
+  name: "育明电视台 YMTV"
+  description: "育明电视台 YMTV 是大连育明高级中学的校园媒体实践平台，记录校园重要时刻，分享影像作品。"
+  favicon_url: "/api/site-resource/favicon.png"
+  logo_url: ""
+
+# 服务监听、公网域名与数据目录（修改后需重启生效）
 server:
   listen_addr: "0.0.0.0:8192"
+  # 生产环境填写 https://ymtv.yunoi.online 并把 secure_cookies 设为 true
   public_url: "https://ymtv.yunoi.online"
   data_dir: "./data"
   database_path: "./data/ymtv.sqlite"
   secure_cookies: true
   dev_mode: false
 
+# 跨域 Origin 白名单（热重载即时生效）
 cors:
   allowed_origins:
     - "http://localhost:8192"
     - "https://ymtv.yunoi.online"
 
+# 对象存储（mode: "s3" 使用 R2/S3；"local" 使用本地磁盘）
+# 注：max_upload_mb 限制单次 HTTP 请求体（需重启），max_image_mb / max_video_mb 即时生效
 storage:
+  mode: "s3"
+  endpoint: "https://CHANGE_ME_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+  region: "auto"
+  bucket: "ymtv-data"
+  site_resource_bucket: "ymtv-data"
+  access_key_id: "CHANGE_ME_R2_ACCESS_KEY_ID"
+  secret_access_key: "CHANGE_ME_R2_SECRET_ACCESS_KEY"
+  public_url: ""
+  presign_put_ttl_secs: 600
+  presign_get_ttl_secs: 900
   max_upload_mb: 60
   max_image_mb: 12
   max_video_mb: 50
-  r2_endpoint: "https://CHANGE_ME_R2_ACCOUNT_ID.r2.cloudflarestorage.com"
-  r2_bucket: "ymtv-data"
-  r2_site_resource_bucket: "ymtv-data"
-  r2_region: "auto"
-  r2_access_key_id: "CHANGE_ME_R2_ACCESS_KEY_ID"
-  r2_secret_access_key: "CHANGE_ME_R2_SECRET_ACCESS_KEY"
-  r2_public_base_url: ""
-  presign_put_ttl_secs: 600
-  presign_get_ttl_secs: 900
+
+# 统一身份认证服务（生产: https://account.yunoi.online | 本地开发: http://127.0.0.1:1314）
+auth:
+  base_url: "https://account.yunoi.online"
+  client_id: "YMTV-web"
+  client_secret: ""
+  pool_id: "YMTV"
+  turnstile_site_key: "CHANGE_ME_TURNSTILE_SITE_KEY"
+
+# 成员注册策略（mode: "open" | "invite" | "approval"）
+registration:
+  mode: "open"
+  invite_code: "YMTV2026"
+
+# 论坛板块与内容标签
+forum:
+  boards:
+    - name: "公告与版规"
+      description: "台内通知、招新公告与规范"
+    - name: "成片展映"
+      description: "校园摄影、微电影与短片作品"
+    - name: "活动筹备"
+      description: "策划讨论、机位招募与返图"
+    - name: "技术交流"
+      description: "剪辑调色、灯光收音与航拍"
+    - name: "器材讨论"
+      description: "相机镜头、稳定器与配装交流"
+    - name: "台内灌水"
+      description: "幕后花絮与校园日常交流"
+  categories:
+    - "风光"
+    - "夜景"
+    - "植物"
+    - "动物"
+    - "Vlog"
+    - "航拍"
+    - "视频"
+    - "采访"
+    - "文案"
+    - "剪辑"
+    - "趣闻"
+    - "延时摄影"
+
+# 首页轮播图配置
+carousel:
+  - id: "slide-poster"
+    image: "/api/site-resource/assets/carousel-poster.webp"
+    title: "当你推开609的门——"
+    summary: "我们齐心协力 无限进步"
+    link: "/share"
+    online: true
+    order: 0
+  - id: "slide-moon"
+    image: "/api/site-resource/assets/carousel-moon.webp"
+    title: "用镜头记录校园风光"
+    summary: "夜色里的教学楼与一轮明月，是我们镜头中最熟悉的校园日常。"
+    link: "/share"
+    online: true
+    order: 1
+  - id: "slide-clouds"
+    image: "/api/site-resource/assets/carousel-clouds.webp"
+    title: "慢观云卷云舒"
+    summary: "抬起头看看盛夏的积云，让脚步慢下来，等一场云卷云舒。"
+    link: "/share"
+    online: true
+    order: 2
+
+# 角色权限表
+role_permissions:
+  super_admin:
+    - "note.create"
+    - "note.manage_own"
+    - "comment.create"
+    - "activity.view"
+    - "activity.manage_own"
+    - "activity.copy_own"
+    - "equipment.manage_own"
+    - "storage.manage_own"
+    - "admin.access"
+    - "member.manage"
+    - "activity.manage_all"
+    - "equipment.catalog.manage"
+    - "storage.manage_all"
+    - "note.manage_all"
+    - "carousel.manage"
+    - "role.manage"
+  member:
+    - "note.create"
+    - "note.manage_own"
+    - "comment.create"
+    - "activity.view"
+    - "activity.manage_own"
+    - "activity.copy_own"
+    - "equipment.manage_own"
+    - "storage.manage_own"
+
+# 可选：自定义器材目录（留空或省略时自动使用内置 backend/seed/equipment.json）
+# equipment_catalog: []

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { usePageMeta } from '../composables/usePageMeta'
 import { useAppStore } from '../stores/app'
-import { resetPasswordWithEmail, sendEmailCode } from '../lib/yunopass'
+import { resetPasswordWithEmail, sendEmailCode, validateEmail, validatePassword } from '../lib/yunopass'
 import AppLogo from '../components/AppLogo.vue'
 import AccountLoginForm from '../components/AccountLoginForm.vue'
 import TurnstileWidget from '../components/TurnstileWidget.vue'
@@ -17,7 +17,7 @@ const store = useAppStore()
 const route = useRoute()
 const redirectTo = computed(() => {
   const value = route.query.redirect
-  return typeof value === 'string' && value.startsWith('/') ? value : '/'
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\') ? value : '/'
 })
 
 const mode = ref<'login' | 'reset'>('login')
@@ -73,8 +73,9 @@ function switchToLogin() {
 async function handleSendResetCode() {
   resetError.value = ''
   resetInfo.value = ''
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail.value.trim())) {
-    resetError.value = '请输入有效的绑定邮箱地址。'
+  const emailCheck = validateEmail(resetEmail.value)
+  if (!emailCheck.ok || !emailCheck.value) {
+    resetError.value = emailCheck.error || '请输入有效的绑定邮箱地址。'
     return
   }
   if (turnstileRequired.value && !turnstileToken.value) {
@@ -83,30 +84,34 @@ async function handleSendResetCode() {
   }
   sendingCode.value = true
   try {
-    await sendEmailCode(store.yunopassConfig, resetEmail.value.trim(), turnstileToken.value || undefined)
+    await sendEmailCode(store.yunopassConfig, emailCheck.value, turnstileToken.value || undefined)
     resetInfo.value = '验证码已发送至邮箱，请查收（含垃圾箱）。'
     startCountdown()
   } catch (err) {
     resetError.value = err instanceof Error ? err.message : '验证码发送失败，请稍后重试。'
-    turnstileRef.value?.reset()
   } finally {
     sendingCode.value = false
+    if (turnstileRequired.value) {
+      turnstileRef.value?.reset()
+    }
   }
 }
 
 async function handleResetSubmit() {
   resetError.value = ''
   resetInfo.value = ''
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetEmail.value.trim())) {
-    resetError.value = '请输入有效的绑定邮箱地址。'
+  const emailCheck = validateEmail(resetEmail.value)
+  if (!emailCheck.ok || !emailCheck.value) {
+    resetError.value = emailCheck.error || '请输入有效的绑定邮箱地址。'
     return
   }
   if (!/^\d{4,8}$/.test(resetCode.value.trim())) {
     resetError.value = '请输入邮箱收到的验证码。'
     return
   }
-  if (resetNewPassword.value.length < 6 || resetNewPassword.value.length > 72) {
-    resetError.value = '新密码长度需在 6 至 72 位之间。'
+  const pwdCheck = validatePassword(resetNewPassword.value)
+  if (!pwdCheck.ok) {
+    resetError.value = pwdCheck.error || '新密码至少 6 个字符，且不超过 72 UTF-8 字节。'
     return
   }
   if (resetNewPassword.value !== resetConfirmPassword.value) {
@@ -220,8 +225,7 @@ onBeforeUnmount(clearTimer)
               type="password"
               autocomplete="new-password"
               minlength="6"
-              maxlength="72"
-              placeholder="6 至 72 位新密码"
+              placeholder="至少 6 个字符（≤72 UTF-8 字节）"
               class="field-input"
             />
           </label>
@@ -233,7 +237,6 @@ onBeforeUnmount(clearTimer)
               type="password"
               autocomplete="new-password"
               minlength="6"
-              maxlength="72"
               placeholder="再次输入新密码"
               class="field-input"
             />

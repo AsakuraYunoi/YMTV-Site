@@ -1,9 +1,28 @@
+import {
+  createYunoPassClient,
+  isPlaceholderEmail,
+  isYunoPassError,
+  validateCode,
+  validateEmail,
+  validateLoginIdentifier,
+  validateNickname,
+  validatePassword,
+  validateUsername,
+  type LoginResponse,
+  type UserProfile,
+  type YunoPassClient,
+} from '@yunopass/sdk'
 import type { YunoPassConfig } from '../types'
 
-interface YunoPassEnvelope<T> {
-  code: number
-  message: string
-  data: T | null
+export {
+  isPlaceholderEmail,
+  isYunoPassError,
+  validateCode,
+  validateEmail,
+  validateLoginIdentifier,
+  validateNickname,
+  validatePassword,
+  validateUsername,
 }
 
 export interface YunoPassUser {
@@ -45,70 +64,78 @@ export interface YunoPassRuntimeConfig {
 
 const REQUEST_TIMEOUT_MS = 15_000
 
-function baseUrl(config: YunoPassConfig): string {
-  return config.baseUrl.replace(/\/+$/, '')
+let cachedClientKey = ''
+let cachedClient: YunoPassClient | null = null
+let unauthorizedListener: (() => void) | null = null
+
+/**
+ * 注册全局 401 未授权回调（由 Pinia store 绑定，用于自动清理本地过期 JWT）。
+ */
+export function setYunoPassUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedListener = handler
 }
 
-async function yunopassRequest<T>(
-  config: YunoPassConfig,
-  path: string,
-  options: { method?: string; body?: unknown; token?: string | null } = {}
-): Promise<T> {
-  const headers: Record<string, string> = {}
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-  }
-  if (options.token) {
-    headers.Authorization = `Bearer ${options.token}`
-  }
+/**
+ * 获取或创建绑定到当前配置的 @yunopass/sdk 客户端实例。
+ */
+export function getYunoPassClient(config: YunoPassConfig): YunoPassClient {
+  const normalizedBaseUrl = config.baseUrl.replace(/\/+$/, '')
+  const normalizedClientId = config.clientId.trim()
+  const key = `${normalizedBaseUrl}::${normalizedClientId}`
 
-  const controller = new AbortController()
-  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
-
-  let response: Response
-  try {
-    response = await fetch(`${baseUrl(config)}${path}`, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      mode: 'cors',
-      signal: controller.signal
-    })
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('YunoPass 请求超时，请检查网络后重试。')
-    }
-    throw new Error('无法连接 YunoPass 认证服务，请稍后重试。')
-  } finally {
-    window.clearTimeout(timeoutId)
+  if (cachedClient && cachedClientKey === key) {
+    return cachedClient
   }
 
-  let payload: YunoPassEnvelope<T> | null = null
-  try {
-    payload = (await response.json()) as YunoPassEnvelope<T>
-  } catch {
-    payload = null
-  }
+  cachedClientKey = key
+  cachedClient = createYunoPassClient({
+    baseUrl: normalizedBaseUrl,
+    clientId: normalizedClientId,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    onUnauthorized: () => {
+      unauthorizedListener?.()
+    },
+  })
 
-  if (!response.ok || !payload || (payload.code !== 0 && payload.code !== 200)) {
-    const message = payload?.message || `YunoPass 请求失败（${response.status}）`
-    throw new Error(message)
-  }
-
-  return payload.data as T
+  return cachedClient
 }
 
-export function isPlaceholderEmail(email?: string | null): boolean {
-  if (!email) return true
-  return /^null\+\d+@test\.com$/i.test(email.trim())
+function mapLoginResponse(res: LoginResponse): YunoPassLoginData {
+  return {
+    token: res.token,
+    token_type: res.token_type,
+    expires_in: res.expires_in,
+    user: res.user as unknown as YunoPassUser,
+  }
+}
+
+function mapUserProfile(profile: UserProfile): YunoPassUser {
+  return profile as unknown as YunoPassUser
+}
+
+function normalizeSdkError(err: unknown): never {
+  if (isYunoPassError(err)) {
+    throw new Error(err.message)
+  }
+  throw err
+}
+
+function handleTokenUnauthorizedIfNeeded(err: unknown): never {
+  if (isYunoPassError(err) && err.isUnauthorized()) {
+    unauthorizedListener?.()
+  }
+  return normalizeSdkError(err)
 }
 
 export async function fetchRuntimeConfig(
   config: YunoPassConfig
 ): Promise<YunoPassRuntimeConfig> {
-  return yunopassRequest<YunoPassRuntimeConfig>(config, '/api/clients', {
-    method: 'GET'
-  })
+  try {
+    const res = await getYunoPassClient(config).public.getClients()
+    return res as unknown as YunoPassRuntimeConfig
+  } catch (err) {
+    return normalizeSdkError(err)
+  }
 }
 
 export async function sendEmailCode(
@@ -116,17 +143,14 @@ export async function sendEmailCode(
   email: string,
   turnstileToken?: string
 ): Promise<void> {
-  const body: Record<string, unknown> = {
-    email: email.trim(),
-    client_id: config.clientId
+  try {
+    await getYunoPassClient(config).auth.sendEmailCode({
+      email: email.trim(),
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+    })
+  } catch (err) {
+    normalizeSdkError(err)
   }
-  if (turnstileToken) {
-    body.turnstile_token = turnstileToken
-  }
-  await yunopassRequest(config, '/api/auth/email/send-code', {
-    method: 'POST',
-    body
-  })
 }
 
 export async function registerWithEmail(
@@ -136,18 +160,24 @@ export async function registerWithEmail(
     code: string
     password: string
     nickname: string
+    username?: string
   }
 ): Promise<YunoPassLoginData> {
-  return yunopassRequest<YunoPassLoginData>(config, '/api/auth/register', {
-    method: 'POST',
-    body: {
-      email: payload.email.trim(),
-      code: payload.code.trim(),
-      password: payload.password,
-      nickname: payload.nickname.trim(),
-      client_id: config.clientId
-    }
-  })
+  try {
+    const res = await getYunoPassClient(config).auth.register(
+      {
+        email: payload.email.trim(),
+        code: payload.code.trim(),
+        password: payload.password,
+        nickname: payload.nickname.trim(),
+        ...(payload.username?.trim() ? { username: payload.username.trim() } : {}),
+      },
+      { autoStoreToken: false }
+    )
+    return mapLoginResponse(res)
+  } catch (err) {
+    return normalizeSdkError(err)
+  }
 }
 
 export async function passwordLogin(
@@ -155,17 +185,18 @@ export async function passwordLogin(
   identifier: string,
   password: string
 ): Promise<YunoPassLoginData> {
-  const trimmed = identifier.trim()
-  const isEmail = trimmed.includes('@')
-  return yunopassRequest<YunoPassLoginData>(config, '/api/auth/email/password-login', {
-    method: 'POST',
-    body: {
-      ...(isEmail ? { email: trimmed } : {}),
-      identifier: trimmed,
-      password,
-      client_id: config.clientId
-    }
-  })
+  try {
+    const res = await getYunoPassClient(config).auth.login(
+      {
+        identifier: identifier.trim(),
+        password,
+      },
+      { autoStoreToken: false }
+    )
+    return mapLoginResponse(res)
+  } catch (err) {
+    return normalizeSdkError(err)
+  }
 }
 
 export async function resetPasswordWithEmail(
@@ -176,25 +207,27 @@ export async function resetPasswordWithEmail(
     newPassword: string
   }
 ): Promise<void> {
-  await yunopassRequest(config, '/api/auth/email/reset-password', {
-    method: 'POST',
-    body: {
-      client_id: config.clientId,
+  try {
+    await getYunoPassClient(config).auth.resetPassword({
       email: payload.email.trim(),
       code: payload.code.trim(),
-      new_password: payload.newPassword
-    }
-  })
+      new_password: payload.newPassword,
+    })
+  } catch (err) {
+    normalizeSdkError(err)
+  }
 }
 
 export async function getUserProfile(
   config: YunoPassConfig,
   token: string
 ): Promise<YunoPassUser> {
-  return yunopassRequest<YunoPassUser>(config, '/api/user/profile', {
-    method: 'GET',
-    token
-  })
+  try {
+    const profile = await getYunoPassClient(config).user.getProfile({ token })
+    return mapUserProfile(profile)
+  } catch (err) {
+    return handleTokenUnauthorizedIfNeeded(err)
+  }
 }
 
 export async function sendChangeEmailCode(
@@ -203,17 +236,17 @@ export async function sendChangeEmailCode(
   newEmail: string,
   turnstileToken?: string
 ): Promise<void> {
-  const body: Record<string, unknown> = {
-    new_email: newEmail.trim()
+  try {
+    await getYunoPassClient(config).user.sendChangeEmailCode(
+      {
+        new_email: newEmail.trim(),
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+      },
+      { token }
+    )
+  } catch (err) {
+    handleTokenUnauthorizedIfNeeded(err)
   }
-  if (turnstileToken) {
-    body.turnstile_token = turnstileToken
-  }
-  await yunopassRequest(config, '/api/user/email/send-code', {
-    method: 'POST',
-    token,
-    body
-  })
 }
 
 export async function changeEmail(
@@ -222,14 +255,17 @@ export async function changeEmail(
   newEmail: string,
   code: string
 ): Promise<YunoPassChangeEmailData> {
-  return yunopassRequest<YunoPassChangeEmailData>(config, '/api/user/email/change', {
-    method: 'POST',
-    token,
-    body: {
-      new_email: newEmail.trim(),
-      code: code.trim()
-    }
-  })
+  try {
+    return await getYunoPassClient(config).user.changeEmail(
+      {
+        new_email: newEmail.trim(),
+        code: code.trim(),
+      },
+      { token }
+    )
+  } catch (err) {
+    return handleTokenUnauthorizedIfNeeded(err)
+  }
 }
 
 export async function setYunoPassPassword(
@@ -240,15 +276,40 @@ export async function setYunoPassPassword(
     oldPassword?: string
   }
 ): Promise<void> {
-  const body: Record<string, unknown> = {
-    new_password: payload.newPassword
+  try {
+    await getYunoPassClient(config).user.setPassword(
+      {
+        new_password: payload.newPassword,
+        ...(payload.oldPassword ? { old_password: payload.oldPassword } : {}),
+      },
+      { token }
+    )
+  } catch (err) {
+    handleTokenUnauthorizedIfNeeded(err)
   }
-  if (payload.oldPassword) {
-    body.old_password = payload.oldPassword
+}
+
+export async function updateUserProfile(
+  config: YunoPassConfig,
+  token: string,
+  payload: {
+    nickname?: string
+    username?: string
+    avatar_url?: string
+    banner_url?: string
   }
-  await yunopassRequest(config, '/api/user/password', {
-    method: 'POST',
-    token,
-    body
-  })
+): Promise<void> {
+  try {
+    await getYunoPassClient(config).user.updateProfile(
+      {
+        ...(payload.nickname !== undefined ? { nickname: payload.nickname } : {}),
+        ...(payload.username !== undefined ? { username: payload.username } : {}),
+        ...(payload.avatar_url !== undefined ? { avatar_url: payload.avatar_url } : {}),
+        ...(payload.banner_url !== undefined ? { banner_url: payload.banner_url } : {}),
+      },
+      { token }
+    )
+  } catch (err) {
+    handleTokenUnauthorizedIfNeeded(err)
+  }
 }

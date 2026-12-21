@@ -12,7 +12,8 @@ services:
       - .env
     volumes:
       - ./data:/app/data
-      - ./config.yaml:/app/config.yaml:ro
+      # 移除 :ro 以支持后台在线修改 config.yaml 并原子回写热重载
+      - ./config.yaml:/app/config.yaml
     stop_grace_period: 15s
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${APP_CONTAINER_PORT:-8192}/api/health"]

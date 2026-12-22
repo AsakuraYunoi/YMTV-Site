@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { usePageMeta } from '../composables/usePageMeta'
 import { useToast } from '../composables/useToast'
 import { useAppStore } from '../stores/app'
@@ -17,7 +17,12 @@ usePageMeta(
 
 const store = useAppStore()
 const toast = useToast()
+const route = useRoute()
 const router = useRouter()
+const redirectTo = computed(() => {
+  const value = route.query.redirect
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\') ? value : '/share'
+})
 const defaultCohort = new Date().getFullYear() + 3
 
 // 基础信息（所有账号必填，默认注册为游客）
@@ -194,7 +199,7 @@ async function handleSubmit() {
     } else {
       toast.success('注册成功，你现在可以浏览公开帖子并参与评论点赞。')
     }
-    await router.replace('/share')
+    await router.replace(redirectTo.value)
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '注册失败，请稍后再试。'
   } finally {

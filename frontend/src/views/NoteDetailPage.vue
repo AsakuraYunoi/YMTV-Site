@@ -532,6 +532,9 @@ function scrollToSection(id: string) {
 
 watch(() => route.params.noteId, () => void loadNote(), { immediate: true })
 watch(() => route.hash, () => void scrollToHashComment())
+watch(() => store.currentUserId, (next, prev) => {
+  if (next !== prev && note.value) void refreshDetailQuiet()
+})
 onBeforeUnmount(() => { clearCommentImage() })
 </script>
 
@@ -987,14 +990,15 @@ onBeforeUnmount(() => { clearCommentImage() })
         <section id="note-comments-section" class="rounded-card border border-line bg-surface shadow-soft">
           <div class="flex items-center justify-between border-b border-line px-5 py-4 sm:px-8">
             <h2 class="text-[15px] font-semibold text-ink">
-              全部回复 <span class="ml-1 font-normal tabular-nums text-faint">{{ note.comments.length }}</span>
+              全部回复 <span class="ml-1 font-normal tabular-nums text-faint">{{ store.currentUser ? note.comments.length : note.commentCount }}</span>
             </h2>
-            <span v-if="note.mediaType === 'video'" class="hidden text-[12px] text-faint sm:inline">
+            <span v-if="store.currentUser && note.mediaType === 'video'" class="hidden text-[12px] text-faint sm:inline">
               输入 01:25 等时间码可点击跳转视频
             </span>
           </div>
 
-          <div class="divide-y divide-line/80 px-5 sm:px-8">
+          <template v-if="store.currentUser">
+            <div class="divide-y divide-line/80 px-5 sm:px-8">
             <div v-for="thread in commentThreads" :key="thread.root.id" class="py-5">
               <div
                 :id="`comment-${thread.root.id}`"
@@ -1207,12 +1211,35 @@ onBeforeUnmount(() => { clearCommentImage() })
                     {{ commentError || `${comment.length} / 1000` }}
                   </span>
                 </div>
-                <button v-if="store.currentUser" type="submit" class="btn-primary h-8 px-4 text-[12px]" :disabled="commenting">
+                <button type="submit" class="btn-primary h-8 px-4 text-[12px]" :disabled="commenting">
                   {{ commenting ? '发送中…' : '发表回复' }}
                 </button>
-                <RouterLink v-else :to="`/login?redirect=/share/${note.id}`" class="btn-primary h-8 px-4 text-[12px]">登录后回复</RouterLink>
               </div>
             </form>
+          </div>
+          </template>
+
+          <div v-else class="px-5 py-10 text-center sm:px-8">
+            <div class="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-mist text-faint">
+              <FontAwesomeIcon icon="lock" class="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h3 class="mt-3 text-[14px] font-semibold text-ink">注册或登录后查看评论</h3>
+            <p class="mx-auto mt-1.5 max-w-md text-[12px] leading-6 text-faint">
+              <template v-if="note.commentCount > 0">
+                评论默认不对未登录访客展示，当前主题共有 {{ note.commentCount }} 条回复，注册或登录后即可查看并参与讨论。
+              </template>
+              <template v-else>
+                评论默认不对未登录访客展示，注册或登录后即可查看并发表评论。
+              </template>
+            </p>
+            <div class="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <RouterLink :to="`/register?redirect=${encodeURIComponent(`/share/${note.id}`)}`" class="btn-primary h-9 px-4 text-[13px]">
+                注册账号
+              </RouterLink>
+              <RouterLink :to="`/login?redirect=${encodeURIComponent(`/share/${note.id}`)}`" class="btn-secondary h-9 px-4 text-[13px]">
+                已有账号？登录
+              </RouterLink>
+            </div>
           </div>
         </section>
       </div>

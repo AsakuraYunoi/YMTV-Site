@@ -420,59 +420,70 @@ pub fn load_note_detail(
         false
     };
 
-    let mut comment_stmt = conn.prepare(
-        "SELECT id, note_id, author_id, content, image_url, reply_to_id, created_at
-         FROM note_comments
-         WHERE note_id = ?
-         ORDER BY created_at ASC",
-    )?;
-    let comment_rows = comment_stmt
-        .query_map(params![note_id], CommentRow::from_row)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // 未登录访客默认不返回评论内容，注册/登录后（含游客与台员）方可查看评论
+    let (comment_count, comments): (i64, Vec<NoteCommentDto>) = if auth.is_some() {
+        let mut comment_stmt = conn.prepare(
+            "SELECT id, note_id, author_id, content, image_url, reply_to_id, created_at
+             FROM note_comments
+             WHERE note_id = ?
+             ORDER BY created_at ASC",
+        )?;
+        let comment_rows = comment_stmt
+            .query_map(params![note_id], CommentRow::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let mut cl_stmt = conn.prepare(
-        "SELECT cl.comment_id, cl.member_id
-         FROM note_comment_likes cl
-         JOIN note_comments nc ON nc.id = cl.comment_id
-         WHERE nc.note_id = ?",
-    )?;
-    let comment_like_rows = cl_stmt
-        .query_map(params![note_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut cl_stmt = conn.prepare(
+            "SELECT cl.comment_id, cl.member_id
+             FROM note_comment_likes cl
+             JOIN note_comments nc ON nc.id = cl.comment_id
+             WHERE nc.note_id = ?",
+        )?;
+        let comment_like_rows = cl_stmt
+            .query_map(params![note_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let mut comment_like_counts: HashMap<String, i64> = HashMap::new();
-    let mut current_liked_comments: HashSet<String> = HashSet::new();
-    for (cid, mid) in comment_like_rows {
-        *comment_like_counts.entry(cid.clone()).or_insert(0) += 1;
-        if current_uid == Some(mid.as_str()) {
-            current_liked_comments.insert(cid);
-        }
-    }
-
-    let comments: Vec<NoteCommentDto> = comment_rows
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let like_count = *comment_like_counts.get(&item.id).unwrap_or(&0);
-            let liked = current_liked_comments.contains(&item.id);
-            NoteCommentDto {
-                id: item.id,
-                author_id: item.author_id,
-                content: item.content,
-                image_url: item.image_url,
-                created_at: item.created_at,
-                reply_to_id: item.reply_to_id,
-                like_count,
-                liked_by_current_user: liked,
-                floor: (index + 1) as i64,
+        let mut comment_like_counts: HashMap<String, i64> = HashMap::new();
+        let mut current_liked_comments: HashSet<String> = HashSet::new();
+        for (cid, mid) in comment_like_rows {
+            *comment_like_counts.entry(cid.clone()).or_insert(0) += 1;
+            if current_uid == Some(mid.as_str()) {
+                current_liked_comments.insert(cid);
             }
-        })
-        .collect();
+        }
+
+        let list: Vec<NoteCommentDto> = comment_rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let like_count = *comment_like_counts.get(&item.id).unwrap_or(&0);
+                let liked = current_liked_comments.contains(&item.id);
+                NoteCommentDto {
+                    id: item.id,
+                    author_id: item.author_id,
+                    content: item.content,
+                    image_url: item.image_url,
+                    created_at: item.created_at,
+                    reply_to_id: item.reply_to_id,
+                    like_count,
+                    liked_by_current_user: liked,
+                    floor: (index + 1) as i64,
+                }
+            })
+            .collect();
+        let count = list.len() as i64;
+        (count, list)
+    } else {
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM note_comments WHERE note_id = ?",
+            params![note_id],
+            |r| r.get(0),
+        )?;
+        (count, Vec::new())
+    };
 
     let like_count = liked_by_ids.len() as i64;
-    let comment_count = comments.len() as i64;
     let media_urls = parse_note_media_urls(&row.media_urls, &row.media_type, &row.media_url);
 
     Ok(Some(NoteDetailDto {

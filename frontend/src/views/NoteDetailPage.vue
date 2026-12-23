@@ -20,6 +20,7 @@ import {
 } from '../lib/constants'
 import { apiRequest } from '../lib/api'
 import { compressImageFile, type MediaInfoResponse, type MediaVariant } from '../lib/media'
+import { getBackLabel, getInAppBackPath } from '../lib/routeScroll'
 import type { NoteComment, NoteDetail } from '../types'
 
 const store = useAppStore()
@@ -27,6 +28,17 @@ const toast = useToast()
 const { openLightbox } = useLightbox()
 const route = useRoute()
 const router = useRouter()
+
+const backPath = ref<string | null>(getInAppBackPath())
+const backLabel = computed(() => getBackLabel(backPath.value))
+
+function goBack() {
+  if (backPath.value) {
+    router.back()
+  } else {
+    void router.push('/share')
+  }
+}
 
 const note = ref<NoteDetail | null>(null)
 const loading = ref(true)
@@ -433,7 +445,11 @@ async function handleDeleteNote() {
   try {
     await store.deleteNote(note.value.id)
     toast.success('主题已删除')
-    await router.replace('/share')
+    if (backPath.value) {
+      router.back()
+    } else {
+      await router.replace('/share')
+    }
   } catch (caught) {
     toast.error(caught instanceof Error ? caught.message : '删除失败')
   }
@@ -530,7 +546,14 @@ function scrollToSection(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-watch(() => route.params.noteId, () => void loadNote(), { immediate: true })
+watch(
+  () => route.params.noteId,
+  () => {
+    backPath.value = getInAppBackPath()
+    void loadNote()
+  },
+  { immediate: true }
+)
 watch(() => route.hash, () => void scrollToHashComment())
 watch(() => store.currentUserId, (next, prev) => {
   if (next !== prev && note.value) void refreshDetailQuiet()
@@ -574,7 +597,7 @@ onBeforeUnmount(() => { clearCommentImage() })
       <p class="mt-2 text-[14px] text-faint">{{ loadError }}</p>
       <div class="mt-6 flex justify-center gap-3">
         <button type="button" class="btn-primary" @click="loadNote">重新加载</button>
-        <RouterLink to="/share" class="btn-secondary">返回论坛</RouterLink>
+        <button type="button" class="btn-secondary" @click="goBack">{{ backLabel }}</button>
       </div>
     </div>
   </div>
@@ -583,8 +606,8 @@ onBeforeUnmount(() => { clearCommentImage() })
       icon="compass"
       title="没有找到这篇主题"
       description="它可能已经被删除，或者链接地址不完整。"
-      action-label="返回交流论坛"
-      action-to="/share"
+      :action-label="backLabel"
+      @action="goBack"
     />
   </div>
   <div v-else>
@@ -595,13 +618,14 @@ onBeforeUnmount(() => { clearCommentImage() })
     >
       <!-- 顶部悬浮导航栏：返回 + 标题/时间胶囊 + 更多/编辑 -->
       <div class="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
-        <RouterLink
-          to="/share"
-          aria-label="返回论坛"
+        <button
+          type="button"
+          :aria-label="backLabel"
           class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#1C1C1E]/90 text-white transition-colors active:scale-95"
+          @click="goBack"
         >
           <FontAwesomeIcon icon="chevron-left" class="h-4 w-4" aria-hidden="true" />
-        </RouterLink>
+        </button>
 
         <div class="min-w-0 max-w-[62vw] rounded-full border border-white/15 bg-[#1C1C1E]/90 px-4 py-1.5 text-center">
           <p class="truncate text-[13px] font-semibold leading-tight text-white">{{ note.title }}</p>
@@ -748,10 +772,10 @@ onBeforeUnmount(() => { clearCommentImage() })
       class="flex flex-wrap items-center justify-between gap-3"
       :class="note.mediaType === 'live' ? 'hidden md:flex' : ''"
     >
-      <RouterLink to="/share" class="btn-ghost -ml-2 text-[13px]">
+      <button type="button" class="btn-ghost -ml-2 text-[13px]" @click="goBack">
         <FontAwesomeIcon icon="arrow-left" class="h-3 w-3" />
-        返回论坛
-      </RouterLink>
+        {{ backLabel }}
+      </button>
 
       <div v-if="canEditOrDelete" class="flex flex-wrap items-center gap-1.5">
         <button type="button" class="btn-secondary h-8 px-2.5 text-[12px]" @click="openEditModal">

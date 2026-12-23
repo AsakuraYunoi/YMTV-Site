@@ -409,7 +409,7 @@ async function handleSubmit() {
       externalVideoUrl: trimmedExt || null,
       isPublic: isPublic.value
     })
-    await router.push(`/share/${noteId}`)
+    await router.replace(`/share/${noteId}`)
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '发布失败，请稍后再试。'
   } finally {

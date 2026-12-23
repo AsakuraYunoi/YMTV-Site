@@ -2,10 +2,24 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import SiteLayout from '../layouts/SiteLayout.vue'
 import HomePage from '../views/HomePage.vue'
+import {
+  initRouteScrollTracking,
+  markActiveRoute,
+  prepareRouteScroll,
+  recordCurrentScroll
+} from '../lib/routeScroll'
+
+initRouteScrollTracking()
 
 const router = createRouter({
   history: createWebHistory(),
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior(to, from, savedPosition) {
+    if (to.path.startsWith('/admin')) {
+      return savedPosition ?? { top: 0 }
+    }
+    prepareRouteScroll(to, from, savedPosition)
+    return false
+  },
   routes: [
     {
       path: '/',
@@ -173,7 +187,10 @@ const router = createRouter({
   ]
 })
 
-router.beforeEach((to) => {
+router.beforeEach((to, from) => {
+  if (from.matched.length > 0 && !from.path.startsWith('/admin')) {
+    recordCurrentScroll(from.fullPath)
+  }
   const store = useAppStore()
   if (to.meta.requiresAuth && !store.currentUserId) {
     return {
@@ -199,6 +216,7 @@ router.beforeEach((to) => {
 })
 
 router.afterEach((to) => {
+  markActiveRoute(to.fullPath)
   const title = typeof to.meta.title === 'string' ? to.meta.title : '育明电视台 YMTV'
   if (title) document.title = `${title} | 育明电视台 YMTV`
 })

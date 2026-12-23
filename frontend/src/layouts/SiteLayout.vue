@@ -1,29 +1,15 @@
 <script setup lang="ts">
-import { watch } from 'vue'
-import { useRoute } from 'vue-router'
 import SiteHeader from '../components/SiteHeader.vue'
 import SiteFooter from '../components/SiteFooter.vue'
+import { applyRouteScroll } from '../lib/routeScroll'
 
-const route = useRoute()
-
-function resetScrollTop() {
-  // 跳过 html { scroll-behavior: smooth }，确保切页瞬间回到页面顶部
-  const html = document.documentElement
-  const prevBehavior = html.style.scrollBehavior
-  html.style.scrollBehavior = 'auto'
-  html.scrollTop = 0
-  document.body.scrollTop = 0
-  window.scrollTo(0, 0)
-  html.style.scrollBehavior = prevBehavior
+function handleBeforeEnter() {
+  applyRouteScroll({ stage: 'before' })
 }
 
-watch(
-  () => route.fullPath,
-  () => {
-    resetScrollTop()
-    window.requestAnimationFrame(resetScrollTop)
-  }
-)
+function handleAfterEnter() {
+  applyRouteScroll({ stage: 'after' })
+}
 </script>
 
 <template>
@@ -37,8 +23,15 @@ watch(
     <SiteHeader />
     <main id="main-content" class="flex-1">
       <RouterView v-slot="{ Component }">
-        <Transition name="apple-page" mode="out-in" @before-enter="resetScrollTop">
-          <component :is="Component" />
+        <Transition
+          name="apple-page"
+          mode="out-in"
+          @before-enter="handleBeforeEnter"
+          @after-enter="handleAfterEnter"
+        >
+          <KeepAlive :include="['SharePage']" :max="4">
+            <component :is="Component" />
+          </KeepAlive>
         </Transition>
       </RouterView>
     </main>

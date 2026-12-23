@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+defineOptions({ name: 'SharePage' })
 import { usePageMeta } from '../composables/usePageMeta'
 import { useToast } from '../composables/useToast'
 import { useAppStore } from '../stores/app'
@@ -91,6 +93,8 @@ const pageSize = 15
 const items = ref<NoteSummary[]>([])
 const total = ref(0)
 const loading = ref(false)
+const hasLoadedOnce = ref(false)
+const lastQuerySignature = ref('')
 const loadError = ref('')
 let searchDebounceTimer: number | undefined
 
@@ -169,8 +173,11 @@ onBeforeUnmount(() => {
   if (searchDebounceTimer) window.clearTimeout(searchDebounceTimer)
 })
 
-async function loadPage() {
-  loading.value = true
+async function loadPage(options?: { silent?: boolean }) {
+  const silent = Boolean(options?.silent && hasLoadedOnce.value)
+  if (!silent) {
+    loading.value = true
+  }
   loadError.value = ''
   try {
     const res = await store.fetchNotes({
@@ -183,10 +190,15 @@ async function loadPage() {
     })
     items.value = res.items
     total.value = res.total
+    hasLoadedOnce.value = true
   } catch (caught) {
-    loadError.value = caught instanceof Error ? caught.message : '加载帖子失败，请稍后重试。'
+    if (!silent) {
+      loadError.value = caught instanceof Error ? caught.message : '加载帖子失败，请稍后重试。'
+    }
   } finally {
-    loading.value = false
+    if (!silent) {
+      loading.value = false
+    }
   }
 }
 
@@ -200,8 +212,9 @@ function getActivityName(activityId?: string | null) {
 }
 
 watch(
-  () => [route.query.board, route.query.category, route.query.sort, route.query.q, route.query.page],
+  () => [route.path, route.query.board, route.query.category, route.query.sort, route.query.q, route.query.page],
   () => {
+    if (route.path !== '/share') return
     if (typeof route.query.q === 'string') {
       searchInput.value = route.query.q
     } else if (!route.query.q) {
@@ -210,7 +223,16 @@ watch(
     if (activeCategory.value !== '全部') {
       showTags.value = true
     }
-    void loadPage()
+    const sig = JSON.stringify([
+      activeBoard.value,
+      activeCategory.value,
+      activeSort.value,
+      activeQuery.value,
+      currentPage.value
+    ])
+    const isSameQueryReturn = hasLoadedOnce.value && sig === lastQuerySignature.value
+    lastQuerySignature.value = sig
+    void loadPage({ silent: isSameQueryReturn })
   },
   { immediate: true }
 )
@@ -370,7 +392,7 @@ watch(
             </span>
             <span class="leading-6">{{ loadError }}</span>
           </div>
-          <button type="button" class="btn-secondary min-h-[32px] px-4 text-[12px]" @click="loadPage">
+          <button type="button" class="btn-secondary min-h-[32px] px-4 text-[12px]" @click="loadPage()">
             重新加载
           </button>
         </div>

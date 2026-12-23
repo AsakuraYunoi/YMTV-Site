@@ -4,9 +4,9 @@
   "port": 8192,
   "rebuild_frontend": true,
   "build_mode": "auto",
-  "data_mode": "db",
-  "config_mode": "local",
-  "env_mode": "local",
+  "data_mode": "none",
+  "config_mode": "none",
+  "env_mode": "none",
   "output_dir": "/Users/yunoi/Downloads/ymtv-web/release-docker",
   "server_dir": "/home/Server/YMTV-server"
 }

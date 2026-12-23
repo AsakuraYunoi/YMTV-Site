@@ -88,8 +88,9 @@ pub fn router() -> Router<AppState> {
             "/admin/station-gear/{id}",
             patch(update_station_gear).delete(delete_station_gear),
         )
+        .route("/carousel", post(create_carousel))
         .route("/carousel/order", put(reorder_carousel))
-        .route("/carousel/{id}", patch(update_carousel))
+        .route("/carousel/{id}", patch(update_carousel).delete(delete_carousel))
         .route("/admin/members/assign-admin", post(assign_admin_by_student_id))
         .route("/admin/members/{id}/role", patch(update_member_role))
         .route("/admin/members/{id}/approval", patch(update_member_approval))
@@ -131,6 +132,8 @@ pub fn router() -> Router<AppState> {
         .route("/admin/config/auth", put(update_auth_config))
         .route("/admin/config/yunopass", put(update_auth_config))
         .route("/admin/config/reload", post(reload_config))
+        .route("/admin/backup/database", get(backup_database))
+        .route("/admin/backup/config", get(backup_config))
         .route("/notifications", get(list_notifications))
         .route("/notifications/unread-count", get(unread_notification_count))
         .route("/notifications/{id}/read", patch(mark_notification_read))
@@ -3577,6 +3580,97 @@ async fn update_carousel(
     Ok(Json(json!({ "ok": true })))
 }
 
+async fn create_carousel(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CarouselPatch>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &state.config, &headers, "carousel.manage")?;
+    require_csrf(&headers, &user)?;
+    let mut slides = state.config.get_carousel();
+    if slides.len() >= 12 {
+        return Err(ApiError::BadRequest("首页轮播图最多支持 12 张。".into()));
+    }
+    let title = input
+        .title
+        .unwrap_or_else(|| "新轮播图".to_string())
+        .trim()
+        .to_string();
+    if title.chars().count() > 80 {
+        return Err(ApiError::BadRequest("轮播图标题不能超过 80 个字符。".into()));
+    }
+    let summary = input.summary.unwrap_or_default().trim().to_string();
+    if summary.chars().count() > 300 {
+        return Err(ApiError::BadRequest("轮播图摘要不能超过 300 个字符。".into()));
+    }
+    let image = input.image.unwrap_or_default().trim().to_string();
+    if !image.is_empty()
+        && (image.len() > 800 || (!image.starts_with('/') && !is_allowed_media_url(&state, &image)))
+    {
+        return Err(ApiError::BadRequest("轮播图图片地址无效。".into()));
+    }
+    let link = input.link.unwrap_or_default().trim().to_string();
+    if !link.is_empty()
+        && !link.starts_with('/')
+        && !link.starts_with("https://")
+        && !link.starts_with("http://")
+    {
+        return Err(ApiError::BadRequest("轮播图跳转链接必须为站内路径或 http(s) 地址。".into()));
+    }
+    let next_order = slides.iter().map(|s| s.order).max().unwrap_or(-1) + 1;
+    let id = new_id("slide");
+    slides.push(CarouselSlideDto {
+        id: id.clone(),
+        image,
+        title,
+        summary,
+        link,
+        online: input.online.unwrap_or(false),
+        order: next_order,
+    });
+    state
+        .config
+        .update_carousel(slides)
+        .map_err(ApiError::BadRequest)?;
+    Ok(Json(json!({ "ok": true, "id": id })))
+}
+
+async fn delete_carousel(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(slide_id): AxumPath<String>,
+) -> ApiResult<Json<Value>> {
+    let user = require_permission(&state.pool, &state.config, &headers, "carousel.manage")?;
+    require_csrf(&headers, &user)?;
+    let mut slides = state.config.get_carousel();
+    if slides.len() <= 1 {
+        return Err(ApiError::BadRequest("至少保留一张首页轮播图。".into()));
+    }
+    let Some(pos) = slides.iter().position(|s| s.id == slide_id) else {
+        return Err(ApiError::NotFound("轮播图不存在。".into()));
+    };
+    let removed = slides.remove(pos);
+    for (idx, slide) in slides.iter_mut().enumerate() {
+        slide.order = idx as i64;
+    }
+    let saved = state
+        .config
+        .update_carousel(slides)
+        .map_err(ApiError::BadRequest)?;
+    if !removed.image.is_empty() {
+        let extra: Vec<String> = saved.into_iter().map(|s| s.image).collect();
+        let _ = remove_media_if_unreferenced(
+            &state.pool,
+            &state.uploads_dir,
+            &state.r2(),
+            &removed.image,
+            &extra,
+        )
+        .await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn reorder_carousel(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -4308,6 +4402,79 @@ async fn reload_config(
         "ok": true,
         "message": "已从 config.yaml 重新加载并热生效"
     })))
+}
+
+async fn backup_database(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let _user = require_permission(&state.pool, &state.config, &headers, "admin.access")?;
+    let temp_path = std::env::temp_dir().join(format!("ymtv-backup-{}.sqlite", Uuid::new_v4()));
+    let temp_path_str = temp_path.to_string_lossy().to_string();
+
+    let snapshot_res = {
+        let conn = state.pool.lock();
+        if let Err(err) = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+            tracing::warn!("WAL checkpoint before backup returned error: {}", err);
+        }
+        conn.execute("VACUUM INTO ?", params![&temp_path_str])
+    };
+    if let Err(err) = snapshot_res {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(ApiError::Internal(format!("生成数据库快照失败：{err}")));
+    }
+
+    let bytes = std::fs::read(&temp_path).map_err(|err| {
+        let _ = std::fs::remove_file(&temp_path);
+        ApiError::Internal(format!("读取数据库快照失败：{err}"))
+    })?;
+    let _ = std::fs::remove_file(&temp_path);
+
+    let filename = format!("ymtv-backup-{}.sqlite", Utc::now().format("%Y%m%d-%H%M%S"));
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-sqlite3"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&disposition) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, val);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
+}
+
+async fn backup_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let _user = require_permission(&state.pool, &state.config, &headers, "admin.access")?;
+    let config_path = state.config.config_path();
+    let bytes = std::fs::read(config_path)
+        .map_err(|err| ApiError::Internal(format!("读取配置文件失败：{err}")))?;
+
+    let filename = format!("config-backup-{}.yaml", Utc::now().format("%Y%m%d-%H%M%S"));
+    let disposition = format!("attachment; filename=\"{filename}\"");
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/x-yaml; charset=utf-8"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&disposition) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, val);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
 }
 
 async fn cleanup_uploads(

@@ -6,7 +6,6 @@ release-docker/
 .venv/
 **/__pycache__/
 .DS_Store
-YMTV-Site/
 
 # 运行时数据与数据库
 data/
@@ -31,5 +30,7 @@ ymtv.toml
 *.p12
 *.pfx
 *.log
-DevTools/package/.package_config.json
-DevTools/s3_webp/.env*
+
+# 本地开发时用到的私密数据
+DevTools/s3_webp
+DevTools/UI Design

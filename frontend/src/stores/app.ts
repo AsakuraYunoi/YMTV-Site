@@ -817,6 +817,16 @@ export const useAppStore = defineStore('app', () => {
     await mutate(`/api/gear-loans/${encodeURIComponent(loanId)}/return`, 'POST')
   }
 
+  async function addCarousel(payload?: {
+    title?: string
+    summary?: string
+    image?: string
+    link?: string
+    online?: boolean
+  }) {
+    return mutate<{ ok: boolean; id: string }>('/api/carousel', 'POST', payload ?? {})
+  }
+
   async function updateCarousel(
     id: string,
     patch: Partial<{
@@ -829,6 +839,10 @@ export const useAppStore = defineStore('app', () => {
     }>
   ) {
     await mutate(`/api/carousel/${encodeURIComponent(id)}`, 'PATCH', patch)
+  }
+
+  async function deleteCarousel(id: string) {
+    await mutate(`/api/carousel/${encodeURIComponent(id)}`, 'DELETE')
   }
 
   async function reorderCarousel(ids: string[]) {
@@ -920,9 +934,12 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function updateRolePermissions(role: RoleId, permissionIds: string[]) {
-    await mutate(`/api/admin/roles/${encodeURIComponent(role)}/permissions`, 'PUT', {
-      permissionIds
-    })
+    await mutate(
+      `/api/admin/roles/${encodeURIComponent(role)}/permissions`,
+      'PUT',
+      { permissionIds },
+      false
+    )
   }
 
   async function updateEquipmentCatalog(brands: EquipmentBrand[]) {
@@ -1051,7 +1068,9 @@ export const useAppStore = defineStore('app', () => {
     deleteStationGear,
     createGearLoan,
     returnGearLoan,
+    addCarousel,
     updateCarousel,
+    deleteCarousel,
     reorderCarousel,
     updateMemberRole,
     assignAdminByStudentId,

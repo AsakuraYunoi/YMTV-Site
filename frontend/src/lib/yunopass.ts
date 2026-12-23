@@ -11,7 +11,7 @@ import {
   type LoginResponse,
   type UserProfile,
   type YunoPassClient,
-} from '@yunopass/sdk'
+} from '@asakurayunoi/yunopass-sdk'
 import type { YunoPassConfig } from '../types'
 
 export {
@@ -76,7 +76,7 @@ export function setYunoPassUnauthorizedHandler(handler: (() => void) | null): vo
 }
 
 /**
- * 获取或创建绑定到当前配置的 @yunopass/sdk 客户端实例。
+ * 获取或创建绑定到当前配置的 @asakurayunoi/yunopass-sdk 客户端实例。
  */
 export function getYunoPassClient(config: YunoPassConfig): YunoPassClient {
   const normalizedBaseUrl = config.baseUrl.replace(/\/+$/, '')

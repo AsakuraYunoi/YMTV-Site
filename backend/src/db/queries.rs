@@ -70,7 +70,9 @@ pub fn connect(database_path: &Path) -> anyhow::Result<DbPools> {
     write_conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
-         PRAGMA foreign_keys = ON;",
+         PRAGMA foreign_keys = ON;
+         PRAGMA wal_autocheckpoint = 100;
+         PRAGMA journal_size_limit = 1048576;",
     )?;
     write_conn.execute_batch(include_str!("schema.sql"))?;
 

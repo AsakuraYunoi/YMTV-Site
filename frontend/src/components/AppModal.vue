@@ -1,7 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, watch } from 'vue'
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle
+} from 'reka-ui'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     open: boolean
     title: string
@@ -15,103 +25,60 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{ close: [] }>()
+const route = useRoute()
+const isAdminRoute = computed(() => route.path.startsWith('/admin'))
 
-let lockedScrollY = 0
-let lockedPath = ''
-let isScrollLocked = false
-
-function currentUrlPath() {
-  return `${window.location.pathname}${window.location.search}`
+function onOpenChange(next: boolean) {
+  if (!next) emit('close')
 }
-
-function lockBodyScroll() {
-  if (isScrollLocked) return
-  lockedScrollY = window.scrollY
-  lockedPath = currentUrlPath()
-  isScrollLocked = true
-  document.body.style.position = 'fixed'
-  document.body.style.top = `-${lockedScrollY}px`
-  document.body.style.left = '0'
-  document.body.style.right = '0'
-  document.body.style.overflow = 'hidden'
-}
-
-function unlockBodyScroll() {
-  if (!isScrollLocked) return
-  isScrollLocked = false
-  const samePage = currentUrlPath() === lockedPath
-  document.body.style.position = ''
-  document.body.style.top = ''
-  document.body.style.left = ''
-  document.body.style.right = ''
-  document.body.style.overflow = ''
-  if (samePage) {
-    document.documentElement.scrollTop = lockedScrollY
-    window.scrollTo({ top: lockedScrollY, behavior: 'auto' })
-  } else {
-    document.documentElement.scrollTop = 0
-    document.body.scrollTop = 0
-    window.scrollTo({ top: 0, behavior: 'auto' })
-  }
-}
-
-const onKey = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && props.open) emit('close')
-}
-
-watch(
-  () => props.open,
-  (open) => {
-    if (open) {
-      lockBodyScroll()
-      window.addEventListener('keydown', onKey)
-    } else {
-      unlockBodyScroll()
-      window.removeEventListener('keydown', onKey)
-    }
-  },
-  { immediate: true }
-)
-
-onBeforeUnmount(() => {
-  unlockBodyScroll()
-  window.removeEventListener('keydown', onKey)
-})
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="modal">
-      <div
-        v-if="open"
-        class="glass-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center overscroll-contain px-4 py-6 sm:py-8"
-        role="presentation"
-        @mousedown.self="emit('close')"
+  <DialogRoot :open="open" @update:open="onOpenChange">
+    <DialogPortal>
+      <DialogOverlay
+        class="app-modal-overlay fixed inset-0 z-[80]"
+        :class="isAdminRoute ? 'bg-black/32 backdrop-blur-[2px]' : 'glass-modal-backdrop'"
+      />
+      <DialogContent
+        class="app-modal-content fixed inset-0 z-[81] m-auto h-fit max-h-[90dvh] w-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain border border-line bg-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] focus:outline-none sm:w-[calc(100%-2rem)] sm:p-6"
+        :class="[
+          widthClass,
+          isAdminRoute
+            ? 'admin-shell rounded-[16px] shadow-[0_8px_24px_rgba(0,0,0,0.08),0_28px_64px_-20px_rgba(0,0,0,0.22)]'
+            : 'rounded-[var(--radius-xl)] shadow-lift'
+        ]"
       >
-        <section
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-title"
-          class="modal-panel max-h-[88dvh] w-full overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] border border-line bg-surface p-4 pb-[calc(16px+env(safe-area-inset-bottom))] shadow-lift sm:p-6"
-          :class="widthClass"
-        >
-          <div class="mb-6 flex items-start justify-between gap-4">
-            <div>
-              <h2 id="modal-title" class="text-[20px] font-semibold leading-snug tracking-[-0.02em] text-ink">{{ title }}</h2>
-              <p v-if="description" class="mt-2 text-[14px] leading-6 text-faint">{{ description }}</p>
-            </div>
-            <button
-              type="button"
-              aria-label="关闭弹窗"
-              class="icon-slot-40 sm:icon-slot-32 rounded-full bg-canvas text-faint transition-colors hover:bg-mist hover:text-ink"
-              @click="emit('close')"
+        <div class="mb-5 flex items-start justify-between gap-4">
+          <div class="min-w-0">
+            <DialogTitle
+              :class="isAdminRoute
+                ? 'text-[17px] font-medium leading-snug tracking-[-0.02em] text-ink'
+                : 'text-[20px] font-semibold leading-snug tracking-[-0.02em] text-ink'"
             >
-              <FontAwesomeIcon icon="times" class="h-4 w-4" />
-            </button>
+              {{ title }}
+            </DialogTitle>
+            <DialogDescription
+              v-if="description"
+              :class="isAdminRoute
+                ? 'mt-1.5 text-[13px] leading-5 text-faint'
+                : 'mt-2 text-[14px] leading-6 text-faint'"
+            >
+              {{ description }}
+            </DialogDescription>
           </div>
-          <slot />
-        </section>
-      </div>
-    </Transition>
-  </Teleport>
+          <DialogClose
+            aria-label="关闭弹窗"
+            class="shrink-0 flex items-center justify-center transition-colors"
+            :class="isAdminRoute
+              ? 'h-8 w-8 rounded-[9px] text-faint hover:bg-canvas hover:text-ink'
+              : 'icon-slot-40 sm:icon-slot-32 rounded-full bg-canvas text-faint hover:bg-mist hover:text-ink'"
+          >
+            <FontAwesomeIcon icon="times" class="h-3.5 w-3.5" />
+          </DialogClose>
+        </div>
+        <slot />
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>

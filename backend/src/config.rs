@@ -153,9 +153,9 @@ pub struct SiteSettings {
     pub name: String,
     #[serde(default = "default_site_description")]
     pub description: String,
-    #[serde(default = "default_site_favicon")]
+    #[serde(default = "default_site_favicon", alias = "faviconUrl")]
     pub favicon_url: String,
-    #[serde(default)]
+    #[serde(default, alias = "logoUrl")]
     pub logo_url: String,
 }
 
@@ -205,7 +205,7 @@ impl Default for ServerSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct CorsSettings {
-    #[serde(default)]
+    #[serde(default, alias = "allowedOrigins")]
     pub allowed_origins: Vec<String>,
 }
 
@@ -221,23 +221,23 @@ pub struct StorageSettings {
     pub region: String,
     #[serde(default = "default_storage_bucket", alias = "r2_bucket")]
     pub bucket: String,
-    #[serde(default, alias = "r2_site_resource_bucket")]
+    #[serde(default, alias = "r2_site_resource_bucket", alias = "siteResourceBucket")]
     pub site_resource_bucket: String,
-    #[serde(default, alias = "r2_access_key_id")]
+    #[serde(default, alias = "r2_access_key_id", alias = "accessKeyId")]
     pub access_key_id: String,
-    #[serde(default, alias = "r2_secret_access_key")]
+    #[serde(default, alias = "r2_secret_access_key", alias = "secretAccessKey")]
     pub secret_access_key: String,
-    #[serde(default, alias = "r2_public_base_url")]
+    #[serde(default, alias = "r2_public_base_url", alias = "publicUrl")]
     pub public_url: String,
-    #[serde(default = "default_presign_put_ttl")]
+    #[serde(default = "default_presign_put_ttl", alias = "presignPutTtlSecs")]
     pub presign_put_ttl_secs: u64,
-    #[serde(default = "default_presign_get_ttl")]
+    #[serde(default = "default_presign_get_ttl", alias = "presignGetTtlSecs")]
     pub presign_get_ttl_secs: u64,
-    #[serde(default = "default_max_upload_mb")]
+    #[serde(default = "default_max_upload_mb", alias = "maxUploadMb")]
     pub max_upload_mb: usize,
-    #[serde(default = "default_max_image_mb")]
+    #[serde(default = "default_max_image_mb", alias = "maxImageMb")]
     pub max_image_mb: usize,
-    #[serde(default = "default_max_video_mb")]
+    #[serde(default = "default_max_video_mb", alias = "maxVideoMb")]
     pub max_video_mb: usize,
 }
 
@@ -282,15 +282,15 @@ impl Default for StorageSettings {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthSettings {
-    #[serde(default = "default_auth_base_url")]
+    #[serde(default = "default_auth_base_url", alias = "baseUrl")]
     pub base_url: String,
-    #[serde(default = "default_auth_client_id")]
+    #[serde(default = "default_auth_client_id", alias = "clientId")]
     pub client_id: String,
-    #[serde(default)]
+    #[serde(default, alias = "clientSecret")]
     pub client_secret: String,
-    #[serde(default = "default_auth_pool_id")]
+    #[serde(default = "default_auth_pool_id", alias = "poolId")]
     pub pool_id: String,
-    #[serde(default = "default_turnstile_site_key")]
+    #[serde(default = "default_turnstile_site_key", alias = "turnstileSiteKey")]
     pub turnstile_site_key: String,
 }
 
@@ -1167,10 +1167,15 @@ impl AppConfig {
         };
         let mut guard = rt.write().map_err(|e| e.to_string())?;
         let mut next = guard.clone();
-        let mut map = next
+        // 注意：此处已持有 rt 写锁，绝不可再调用 self.get_role_permissions()（会重复获取读锁导致自死锁）
+        let mut map = crate::seed::default_role_permissions();
+        let source = next
             .role_permissions
-            .clone()
-            .unwrap_or_else(|| self.get_role_permissions());
+            .as_ref()
+            .unwrap_or(&self.role_permissions);
+        for (k, v) in source {
+            map.insert(k.clone(), v.clone());
+        }
         map.insert(role.to_string(), permission_ids);
         next.role_permissions = Some(map.clone());
         self.persist_locked(&next)?;

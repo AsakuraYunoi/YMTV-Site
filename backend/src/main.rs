@@ -104,7 +104,15 @@ async fn main() -> anyhow::Result<()> {
 
     flush_handle.abort();
     shutdown_state.flush_view_counts().await;
-    tracing::info!("flushed pending view counts, shutdown complete");
+    if let Err(err) = shutdown_state
+        .pool
+        .lock()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+    {
+        tracing::warn!(error = %err, "WAL checkpoint on shutdown failed");
+    } else {
+        tracing::info!("flushed pending view counts and checkpointed WAL, shutdown complete");
+    }
     Ok(())
 }
 

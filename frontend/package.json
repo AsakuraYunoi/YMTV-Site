@@ -10,11 +10,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@animate-ui/vue": "^2.4.7",
     "@fortawesome/fontawesome-svg-core": "^6.7.2",
     "@fortawesome/free-solid-svg-icons": "^6.7.2",
     "@fortawesome/vue-fontawesome": "^3.0.8",
-    "@yunopass/sdk": "file:/Users/yunoi/Documents/Code/YunoPass/sdk",
+    "@asakurayunoi/yunopass-sdk": "0.1.0",
+    "motion-v": "^2.15.0",
     "pinia": "^3.0.3",
+    "reka-ui": "^2.12.0",
     "vue": "^3.5.22",
     "vue-router": "^4.5.1"
   },

@@ -19,15 +19,15 @@ const props = withDefaults(
 const toneClasses = computed(() => {
   switch (props.tone) {
     case 'blue':
-      return 'bg-blue-500/12 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300'
+      return 'bg-ink/[0.06] text-ink dark:bg-white/[0.08] dark:text-ink'
     case 'blush':
       return props.highlight
         ? 'bg-amber-500/15 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300'
         : 'bg-rose-500/10 text-rose-600 dark:bg-rose-400/15 dark:text-rose-300'
     case 'butter':
-      return 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300'
+      return 'bg-[#40B883]/12 text-[#238a5e] dark:bg-[#42D392]/15 dark:text-[#42D392]'
     default:
-      return 'bg-slate-500/10 text-slate-600 dark:bg-slate-400/15 dark:text-slate-300'
+      return 'bg-canvas text-muted'
   }
 })
 </script>
@@ -70,7 +70,7 @@ const toneClasses = computed(() => {
       <FontAwesomeIcon
         v-if="to"
         icon="chevron-right"
-        class="h-2.5 w-2.5 shrink-0 text-faint/70 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-apple-link"
+        class="h-2.5 w-2.5 shrink-0 text-faint/70 transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-ink"
         aria-hidden="true"
       />
     </div>

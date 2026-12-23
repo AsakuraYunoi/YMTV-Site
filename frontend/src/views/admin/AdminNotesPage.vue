@@ -3,7 +3,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { usePageMeta } from '../../composables/usePageMeta'
 import { useToast } from '../../composables/useToast'
 import { useAppStore } from '../../stores/app'
+import { useActionFeedback } from '../../composables/useActionFeedback'
 import AdminPageHeader from '../../components/admin/AdminPageHeader.vue'
+import AdminSelect from '../../components/admin/AdminSelect.vue'
+import AdminSegmentedTabs from '../../components/admin/AdminSegmentedTabs.vue'
+import AdminActionButton, { type ActionButtonState } from '../../components/admin/AdminActionButton.vue'
 import AdminEmpty from '../../components/admin/AdminEmpty.vue'
 import AppModal from '../../components/AppModal.vue'
 import AvatarBadge from '../../components/AvatarBadge.vue'
@@ -23,6 +27,9 @@ usePageMeta(
 
 const store = useAppStore()
 const toast = useToast()
+const feedback = useActionFeedback()
+const composeState = ref<ActionButtonState>('idle')
+const taxonomyState = ref<ActionButtonState>('idle')
 
 const search = ref('')
 const board = ref('全部')
@@ -132,6 +139,7 @@ function openComposeModal(initialMode: ComposeMode = 'text') {
   coverIsAutoFirstFrame.value = false
   autoExtractedLive.value = false
   composeError.value = ''
+  composeState.value = 'idle'
   composeOpen.value = true
 }
 
@@ -265,6 +273,7 @@ async function submitCompose() {
   }
 
   composeSaving.value = true
+  composeState.value = 'loading'
   try {
     let mediaType: MediaType = 'text'
     let mediaSrc = ''
@@ -324,13 +333,19 @@ async function submitCompose() {
       externalVideoUrl: trimmedExt || null
     })
 
-    composeOpen.value = false
-    clearMediaPreviews()
+    composeState.value = 'success'
     page.value = 1
     await loadNotes()
     toast.success('新主题已发布到交流论坛')
+    await feedback.sleep(560)
+    composeOpen.value = false
+    clearMediaPreviews()
+    composeState.value = 'idle'
   } catch (caught) {
+    composeState.value = 'error'
     composeError.value = caught instanceof Error ? caught.message : '主题发布失败。'
+    await feedback.sleep(1400)
+    composeState.value = 'idle'
   } finally {
     composeSaving.value = false
   }
@@ -343,6 +358,7 @@ function openTaxonomyModal() {
   newBoardDesc.value = ''
   newCategoryName.value = ''
   taxonomyError.value = ''
+  taxonomyState.value = 'idle'
   taxonomyOpen.value = true
 }
 
@@ -425,7 +441,7 @@ async function saveTaxonomy() {
     return
   }
   taxonomySaving.value = true
-  try {
+  const res = await feedback.run(taxonomyState, async () => {
     await store.updateForumTaxonomy(draftBoards.value, draftCategories.value)
     if (board.value !== '全部' && !store.forumBoardNames.includes(board.value)) {
       board.value = '全部'
@@ -433,12 +449,14 @@ async function saveTaxonomy() {
     if (category.value !== '全部' && !store.forumCategories.includes(category.value)) {
       category.value = '全部'
     }
-    taxonomyOpen.value = false
+  }, { minLoadingMs: 420, holdMs: 900 })
+  taxonomySaving.value = false
+  if (res.ok) {
     toast.success('论坛板块与标签已更新并同步全站')
-  } catch (caught) {
-    taxonomyError.value = caught instanceof Error ? caught.message : '保存失败。'
-  } finally {
-    taxonomySaving.value = false
+    await feedback.sleep(520)
+    taxonomyOpen.value = false
+  } else {
+    taxonomyError.value = res.error instanceof Error ? res.error.message : '保存失败。'
   }
 }
 
@@ -449,7 +467,7 @@ async function handleDelete(note: NoteSummary) {
     await store.deleteNote(note.id)
     await loadNotes()
   } catch (caught) {
-    window.alert(caught instanceof Error ? caught.message : '删除失败。')
+    toast.error(caught instanceof Error ? caught.message : '删除失败。')
   } finally {
     busyId.value = ''
   }
@@ -481,22 +499,28 @@ onBeforeUnmount(clearMediaPreviews)
       </template>
     </AdminPageHeader>
 
-    <div class="mb-5 grid grid-cols-3 gap-2.5 sm:gap-3">
-      <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
-        <p class="text-[11px] text-faint">主题总数</p>
-        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ store.totalNoteCount }}</p>
+    <section class="admin-card mb-6 grid grid-cols-3 divide-x divide-line overflow-hidden">
+      <div class="p-4 sm:p-5">
+        <p class="text-[12px] text-faint">主题总数</p>
+        <p class="mt-2 text-[26px] font-medium tabular-nums tracking-tight text-ink">
+          {{ store.totalNoteCount }}
+        </p>
       </div>
-      <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
-        <p class="text-[11px] text-faint">论坛板块</p>
-        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ store.forumBoards.length }}</p>
+      <div class="p-4 sm:p-5">
+        <p class="text-[12px] text-faint">论坛板块</p>
+        <p class="mt-2 text-[26px] font-medium tabular-nums tracking-tight text-ink">
+          {{ store.forumBoards.length }}
+        </p>
       </div>
-      <div class="rounded-card border border-line/80 bg-surface px-3.5 py-3 shadow-soft sm:px-4 sm:py-3.5">
-        <p class="text-[11px] text-faint">累计回复</p>
-        <p class="mt-2 text-xl font-semibold tabular-nums text-ink">{{ store.totalCommentCount }}</p>
+      <div class="p-4 sm:p-5">
+        <p class="text-[12px] text-faint">累计回复</p>
+        <p class="mt-2 text-[26px] font-medium tabular-nums tracking-tight text-ink">
+          {{ store.totalCommentCount }}
+        </p>
       </div>
-    </div>
+    </section>
 
-    <section class="overflow-hidden rounded-card border border-line/80 bg-surface shadow-soft">
+    <section class="admin-card overflow-hidden">
       <div class="flex flex-col gap-3 border-b border-line/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <form class="relative flex min-w-0 flex-1 gap-2 sm:max-w-sm" @submit.prevent="page = 1; loadNotes()">
           <div class="relative min-w-0 flex-1">
@@ -506,14 +530,18 @@ onBeforeUnmount(clearMediaPreviews)
           <button type="submit" class="btn-secondary shrink-0 px-3 py-2 text-xs">搜索</button>
         </form>
         <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          <select v-model="board" aria-label="按板块筛选" class="field-input w-full py-2 text-xs sm:w-auto">
-            <option value="全部">全部板块</option>
-            <option v-for="item in store.forumBoardNames" :key="item" :value="item">{{ item }}</option>
-          </select>
-          <select v-model="category" aria-label="按标签筛选" class="field-input w-full py-2 text-xs sm:w-auto">
-            <option value="全部">全部标签</option>
-            <option v-for="item in store.forumCategories" :key="item" :value="item">{{ item }}</option>
-          </select>
+          <AdminSelect
+            v-model="board"
+            aria-label="按板块筛选"
+            trigger-class="!h-[34px] !min-w-[120px] !text-[12px] sm:!w-auto"
+            :options="[{ value: '全部', label: '全部板块' }, ...store.forumBoardNames.map((item) => ({ value: item, label: item }))]"
+          />
+          <AdminSelect
+            v-model="category"
+            aria-label="按标签筛选"
+            trigger-class="!h-[34px] !min-w-[120px] !text-[12px] sm:!w-auto"
+            :options="[{ value: '全部', label: '全部标签' }, ...store.forumCategories.map((item) => ({ value: item, label: item }))]"
+          />
         </div>
       </div>
 
@@ -523,7 +551,7 @@ onBeforeUnmount(clearMediaPreviews)
         <div class="divide-y divide-line/70 lg:hidden">
           <div v-for="note in notes" :key="note.id" class="space-y-3 px-4 py-4">
             <div class="flex items-start gap-3">
-              <div v-if="note.mediaType !== 'text' && note.poster" class="relative h-12 w-16 shrink-0 overflow-hidden rounded-button bg-canvas">
+              <div v-if="note.mediaType !== 'text' && note.poster" class="relative h-12 w-16 shrink-0 overflow-hidden rounded-[8px] bg-canvas">
                 <img :src="note.poster" alt="" class="h-full w-full object-cover" loading="lazy" />
                 <span
                   v-if="note.mediaType === 'live'"
@@ -532,19 +560,19 @@ onBeforeUnmount(clearMediaPreviews)
                   实况
                 </span>
               </div>
-              <span v-else class="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-button bg-mist text-apple-link">
+              <span v-else class="inline-flex h-12 w-16 shrink-0 items-center justify-center rounded-[8px] bg-canvas text-ink">
                 <FontAwesomeIcon icon="feather-alt" class="h-4 w-4" />
               </span>
               <div class="min-w-0 flex-1">
-                <RouterLink :to="`/share/${note.id}`" class="line-clamp-1 text-[13px] font-semibold text-ink hover:text-pujiang">{{ note.title }}</RouterLink>
+                <RouterLink :to="`/share/${note.id}`" class="line-clamp-1 text-[13px] font-semibold text-ink hover:underline">{{ note.title }}</RouterLink>
                 <p class="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-faint">{{ note.excerpt }}</p>
               </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="rounded-label bg-mist px-2 py-0.5 text-[10px] font-medium text-apple-link">{{ note.board }}</span>
-              <span class="rounded-label border border-line px-2 py-0.5 text-[10px] text-muted">{{ note.category }}</span>
-              <span v-if="note.mediaType === 'live'" class="rounded-label bg-pujiang/10 px-2 py-0.5 text-[10px] font-medium text-apple-link">实况照片</span>
+              <span class="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink">{{ note.board }}</span>
+              <span class="rounded-full border border-line px-2 py-0.5 text-[10px] text-muted">{{ note.category }}</span>
+              <span v-if="note.mediaType === 'live'" class="rounded-full bg-[#40B883]/12 px-2 py-0.5 text-[10px] font-medium text-[#238a5e] dark:text-[#42D392]">实况照片</span>
               <span class="ml-auto text-[11px] text-faint">{{ formatShortDate(note.publishedAt.slice(0, 10)) }}</span>
             </div>
 
@@ -556,14 +584,14 @@ onBeforeUnmount(clearMediaPreviews)
                 <span class="whitespace-nowrap">{{ note.viewCount }} 阅 · {{ note.likeCount }} 赞 · {{ note.commentCount }} 评</span>
               </div>
               <div class="flex shrink-0 items-center gap-1.5">
-                <RouterLink :to="`/share/${note.id}`" class="inline-flex h-8 items-center rounded-button border border-line px-2.5 text-[11px] text-apple-link hover:bg-canvas">
+                <RouterLink :to="`/share/${note.id}`" class="inline-flex h-8 items-center rounded-[10px] border border-line px-2.5 text-[11px] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink">
                   查看
                 </RouterLink>
                 <button
                   v-if="note.authorId === store.currentUser?.id"
                   type="button"
                   :aria-label="`删除${note.title}`"
-                  class="inline-flex h-8 w-8 items-center justify-center rounded-button border border-line text-danger hover:bg-blush"
+                  class="inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-line text-danger transition-colors hover:bg-rose-500/10"
                   :disabled="busyId === note.id"
                   @click="handleDelete(note)"
                 >
@@ -582,7 +610,7 @@ onBeforeUnmount(clearMediaPreviews)
               <tr v-for="note in notes" :key="note.id">
                 <td>
                   <div class="flex items-center gap-3">
-                    <div v-if="note.mediaType !== 'text' && note.poster" class="relative h-11 w-16 shrink-0 overflow-hidden rounded-button bg-canvas">
+                    <div v-if="note.mediaType !== 'text' && note.poster" class="relative h-11 w-16 shrink-0 overflow-hidden rounded-[8px] bg-canvas">
                       <img :src="note.poster" alt="" class="h-full w-full object-cover" loading="lazy" />
                       <span
                         v-if="note.mediaType === 'live'"
@@ -591,13 +619,13 @@ onBeforeUnmount(clearMediaPreviews)
                         实况
                       </span>
                     </div>
-                    <span v-else class="inline-flex h-11 w-16 shrink-0 items-center justify-center rounded-button bg-mist text-apple-link">
+                    <span v-else class="inline-flex h-11 w-16 shrink-0 items-center justify-center rounded-[8px] bg-canvas text-ink">
                       <FontAwesomeIcon icon="feather-alt" class="h-3.5 w-3.5" />
                     </span>
                     <div class="min-w-0">
                       <div class="flex items-center gap-1.5">
-                        <RouterLink :to="`/share/${note.id}`" class="line-clamp-1 max-w-[260px] text-xs font-medium text-ink hover:text-pujiang">{{ note.title }}</RouterLink>
-                        <span v-if="note.mediaType === 'live'" class="shrink-0 rounded bg-pujiang/10 px-1.5 py-0.5 text-[9px] font-medium text-apple-link">实况</span>
+                        <RouterLink :to="`/share/${note.id}`" class="line-clamp-1 max-w-[260px] text-xs font-medium text-ink hover:underline">{{ note.title }}</RouterLink>
+                        <span v-if="note.mediaType === 'live'" class="shrink-0 rounded bg-[#40B883]/12 px-1.5 py-0.5 text-[9px] font-medium text-[#238a5e] dark:text-[#42D392]">实况</span>
                       </div>
                       <p class="mt-1 line-clamp-1 max-w-[280px] text-[10px] text-faint">{{ note.excerpt }}</p>
                     </div>
@@ -611,8 +639,8 @@ onBeforeUnmount(clearMediaPreviews)
                 </td>
                 <td>
                   <div class="flex flex-wrap items-center gap-1">
-                    <span class="rounded-label bg-mist px-2 py-0.5 text-[10px] font-medium text-apple-link">{{ note.board }}</span>
-                    <span class="rounded-label border border-line px-2 py-0.5 text-[10px] text-muted">{{ note.category }}</span>
+                    <span class="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-medium text-ink">{{ note.board }}</span>
+                    <span class="rounded-full border border-line px-2 py-0.5 text-[10px] text-muted">{{ note.category }}</span>
                   </div>
                 </td>
                 <td class="whitespace-nowrap text-[10px] text-faint">{{ note.viewCount }} 阅 · {{ note.likeCount }} 赞 · {{ note.commentCount }} 评</td>
@@ -621,7 +649,7 @@ onBeforeUnmount(clearMediaPreviews)
                   <div class="flex items-center justify-end gap-1">
                     <RouterLink
                       :to="`/share/${note.id}`"
-                      class="inline-flex h-8 items-center rounded-button px-2.5 text-[11px] text-apple-link hover:bg-canvas"
+                      class="inline-flex h-8 items-center rounded-[10px] px-2.5 text-[11px] font-medium text-muted transition-colors hover:bg-canvas hover:text-ink"
                     >
                       查看
                     </RouterLink>
@@ -629,7 +657,7 @@ onBeforeUnmount(clearMediaPreviews)
                       v-if="note.authorId === store.currentUser?.id"
                       type="button"
                       :aria-label="`删除${note.title}`"
-                      class="inline-flex h-8 w-8 items-center justify-center rounded-button text-faint hover:bg-blush hover:text-danger"
+                      class="inline-flex h-8 w-8 items-center justify-center rounded-[10px] text-faint transition-colors hover:bg-rose-500/10 hover:text-danger"
                       :disabled="busyId === note.id"
                       @click="handleDelete(note)"
                     >
@@ -669,24 +697,15 @@ onBeforeUnmount(clearMediaPreviews)
       @close="composeOpen = false"
     >
       <form class="space-y-4" @submit.prevent="submitCompose">
-        <div class="grid grid-cols-2 gap-1 rounded-button border border-line bg-canvas p-1">
-          <button
-            type="button"
-            class="rounded-full py-2 text-[12px] font-medium transition-colors"
-            :class="composeMode === 'media' ? 'bg-pujiang text-white' : 'text-muted hover:text-ink'"
-            @click="composeMode = 'media'; composeError = ''"
-          >
-            图文 / 实况 / 视频
-          </button>
-          <button
-            type="button"
-            class="rounded-full py-2 text-[12px] font-medium transition-colors"
-            :class="composeMode === 'text' ? 'bg-pujiang text-white' : 'text-muted hover:text-ink'"
-            @click="composeMode = 'text'; composeError = ''"
-          >
-            纯文字
-          </button>
-        </div>
+        <AdminSegmentedTabs
+          v-model="composeMode"
+          :items="[
+            { id: 'media', label: '图文 / 实况 / 视频' },
+            { id: 'text', label: '纯文字' }
+          ]"
+          size="sm"
+          @update:model-value="composeError = ''"
+        />
 
         <label class="block">
           <span class="mb-1.5 flex items-center justify-between text-xs font-medium text-ink">
@@ -697,19 +716,23 @@ onBeforeUnmount(clearMediaPreviews)
         </label>
 
         <div class="grid gap-3 sm:grid-cols-2">
-          <label class="block">
+          <div class="block">
             <span class="mb-1.5 block text-xs font-medium text-ink">所属板块</span>
-            <select v-model="composeBoard" class="field-input">
-              <option v-for="item in store.forumBoardNames" :key="item" :value="item">{{ item }}</option>
-            </select>
-          </label>
-          <label class="block">
+            <AdminSelect
+              v-model="composeBoard"
+              aria-label="所属板块"
+              :options="store.forumBoardNames.map((item) => ({ value: item, label: item }))"
+            />
+          </div>
+          <div class="block">
             <span class="mb-1.5 block text-xs font-medium text-ink">内容标签</span>
-            <select v-model="composeCategory" class="field-input">
-              <option value="">请选择标签</option>
-              <option v-for="item in store.forumCategories" :key="item" :value="item">{{ item }}</option>
-            </select>
-          </label>
+            <AdminSelect
+              v-model="composeCategory"
+              aria-label="内容标签"
+              placeholder="请选择标签"
+              :options="[{ value: '', label: '请选择标签' }, ...store.forumCategories.map((item) => ({ value: item, label: item }))]"
+            />
+          </div>
         </div>
 
         <!-- 统一图文 / 实况 / 视频上传 -->
@@ -738,7 +761,7 @@ onBeforeUnmount(clearMediaPreviews)
             </div>
             <div class="flex items-center justify-between text-[11px] text-faint">
               <span>已选 {{ imageItems.length }} 张图片（最多 9 张）</span>
-              <button type="button" class="text-apple-link hover:underline" @click="mediaInputRef?.click()">重选</button>
+              <button type="button" class="font-medium text-ink hover:underline" @click="mediaInputRef?.click()">重选</button>
             </div>
           </template>
           <template v-else-if="coverFile || videoFile">
@@ -759,7 +782,7 @@ onBeforeUnmount(clearMediaPreviews)
                 <button
                   type="button"
                   class="rounded-full px-2.5 py-1 font-medium"
-                  :class="composeMediaKind === 'live' ? 'bg-pujiang text-white' : 'text-muted'"
+                  :class="composeMediaKind === 'live' ? 'bg-ink text-ink-inverse' : 'text-muted'"
                   @click="composeMediaKind = 'live'"
                 >
                   实况照片
@@ -767,7 +790,7 @@ onBeforeUnmount(clearMediaPreviews)
                 <button
                   type="button"
                   class="rounded-full px-2.5 py-1 font-medium"
-                  :class="composeMediaKind === 'video' ? 'bg-pujiang text-white' : 'text-muted'"
+                  :class="composeMediaKind === 'video' ? 'bg-ink text-ink-inverse' : 'text-muted'"
                   @click="composeMediaKind = 'video'"
                 >
                   普通视频
@@ -775,16 +798,16 @@ onBeforeUnmount(clearMediaPreviews)
               </div>
               <div class="flex items-center gap-3 text-faint">
                 <span>{{ coverIsAutoFirstFrame ? '默认首帧封面' : autoExtractedLive ? '已识别实况' : '已设封面' }}</span>
-                <button type="button" class="text-apple-link hover:underline" @click="coverInputRef?.click()">更换封面</button>
-                <button type="button" class="text-apple-link hover:underline" @click="mediaInputRef?.click()">重选文件</button>
+                <button type="button" class="font-medium text-ink hover:underline" @click="coverInputRef?.click()">更换封面</button>
+                <button type="button" class="font-medium text-ink hover:underline" @click="mediaInputRef?.click()">重选文件</button>
               </div>
             </div>
 
             <div v-else-if="coverFile" class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-faint">
               <span class="truncate">{{ coverFile.name }}（{{ formatFileSize(coverFile.size) }}）</span>
               <div class="flex items-center gap-3">
-                <button type="button" class="text-apple-link hover:underline" @click="motionInputRef?.click()">+ 补充动态视频转为实况</button>
-                <button type="button" class="text-apple-link hover:underline" @click="mediaInputRef?.click()">重选</button>
+                <button type="button" class="font-medium text-ink hover:underline" @click="motionInputRef?.click()">+ 补充动态视频转为实况</button>
+                <button type="button" class="font-medium text-ink hover:underline" @click="mediaInputRef?.click()">重选</button>
               </div>
             </div>
           </template>
@@ -792,23 +815,25 @@ onBeforeUnmount(clearMediaPreviews)
           <button
             v-else
             type="button"
-            class="flex w-full flex-col items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-line bg-surface py-6 text-xs font-medium text-ink hover:border-pujiang/50"
+            class="flex w-full flex-col items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-dashed border-line bg-surface py-6 text-xs font-medium text-ink hover:border-ink/35"
             @click="mediaInputRef?.click()"
           >
-            <FontAwesomeIcon icon="cloud-upload-alt" class="h-4 w-4 text-apple-link" />
+            <FontAwesomeIcon icon="cloud-upload-alt" class="h-4 w-4 text-faint" />
             <span>点击上传图片、实况照片或 50 MB 以内视频</span>
             <span class="text-[11px] font-normal text-faint">上传短视频默认取第一帧作封面，可直接以实况照片发布</span>
           </button>
         </div>
 
         <div class="grid gap-3 sm:grid-cols-2">
-          <label class="block">
+          <div class="block">
             <span class="mb-1.5 block text-xs font-medium text-ink">关联拍摄活动（选填）</span>
-            <select v-model="composeActivityId" class="field-input">
-              <option value="">不关联活动</option>
-              <option v-for="act in sortedActivities" :key="act.id" :value="act.id">{{ act.name }}（{{ act.date }}）</option>
-            </select>
-          </label>
+            <AdminSelect
+              v-model="composeActivityId"
+              aria-label="关联拍摄活动"
+              placeholder="不关联活动"
+              :options="[{ value: '', label: '不关联活动' }, ...sortedActivities.map((act) => ({ value: act.id, label: `${act.name}（${act.date}）` }))]"
+            />
+          </div>
           <label class="block">
             <span class="mb-1.5 block text-xs font-medium text-ink">外链视频地址（选填）</span>
             <input v-model="composeExternalVideoUrl" type="url" maxlength="500" placeholder="https://..." class="field-input" />
@@ -827,9 +852,14 @@ onBeforeUnmount(clearMediaPreviews)
 
         <div class="flex justify-end gap-2 border-t border-line/80 pt-4">
           <button type="button" class="btn-secondary" @click="composeOpen = false">取消</button>
-          <button type="submit" class="btn-primary" :disabled="composeSaving">
-            {{ composeSaving ? '发布中…' : '立即发布' }}
-          </button>
+          <AdminActionButton
+            type="submit"
+            :state="composeState"
+            label="立即发布"
+            loading-label="发布中…"
+            success-label="已发布"
+            error-label="发布失败"
+          />
         </div>
       </form>
     </AppModal>
@@ -864,7 +894,7 @@ onBeforeUnmount(clearMediaPreviews)
                   type="button"
                   :disabled="idx === 0"
                   aria-label="上移板块"
-                  class="inline-flex h-7 w-7 items-center justify-center rounded-button border border-line bg-surface text-faint hover:text-ink disabled:opacity-30"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-[10px] border border-line bg-surface text-faint transition-colors hover:border-ink/25 hover:text-ink disabled:opacity-30"
                   @click="moveDraftBoard(idx, -1)"
                 >
                   <FontAwesomeIcon icon="arrow-up" class="h-2.5 w-2.5" />
@@ -873,7 +903,7 @@ onBeforeUnmount(clearMediaPreviews)
                   type="button"
                   :disabled="idx === draftBoards.length - 1"
                   aria-label="下移板块"
-                  class="inline-flex h-7 w-7 items-center justify-center rounded-button border border-line bg-surface text-faint hover:text-ink disabled:opacity-30"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-[10px] border border-line bg-surface text-faint transition-colors hover:border-ink/25 hover:text-ink disabled:opacity-30"
                   @click="moveDraftBoard(idx, 1)"
                 >
                   <FontAwesomeIcon icon="arrow-down" class="h-2.5 w-2.5" />
@@ -882,7 +912,7 @@ onBeforeUnmount(clearMediaPreviews)
                   type="button"
                   :disabled="draftBoards.length <= 1"
                   :aria-label="`移除板块${item.name}`"
-                  class="inline-flex h-7 w-7 items-center justify-center rounded-button text-faint hover:bg-blush hover:text-danger disabled:opacity-30"
+                  class="inline-flex h-7 w-7 items-center justify-center rounded-[10px] text-faint transition-colors hover:bg-rose-500/10 hover:text-danger disabled:opacity-30"
                   @click="removeDraftBoard(idx)"
                 >
                   <FontAwesomeIcon icon="trash-alt" class="h-2.5 w-2.5" />
@@ -938,9 +968,14 @@ onBeforeUnmount(clearMediaPreviews)
 
         <div class="flex justify-end gap-2 border-t border-line/80 pt-4">
           <button type="button" class="btn-secondary" @click="taxonomyOpen = false">取消</button>
-          <button type="button" class="btn-primary" :disabled="taxonomySaving" @click="saveTaxonomy">
-            {{ taxonomySaving ? '保存中…' : '保存配置' }}
-          </button>
+          <AdminActionButton
+            :state="taxonomyState"
+            label="保存配置"
+            loading-label="保存中…"
+            success-label="已保存"
+            error-label="保存失败"
+            @click="saveTaxonomy"
+          />
         </div>
       </div>
     </AppModal>

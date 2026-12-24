@@ -227,12 +227,20 @@ watch(() => route.params.memberId, () => void loadProfile(), { immediate: true }
             :key="id"
             class="rounded-card border border-line bg-surface p-4 shadow-soft"
           >
-            <p class="text-[11px] text-faint">
-              {{ modelMap.get(id)?.brand ?? '设备' }} · {{ modelMap.get(id)?.category ?? '' }}
-            </p>
-            <p class="mt-1 truncate text-[14px] font-semibold text-ink">
-              {{ modelMap.get(id)?.model ?? id }}
-            </p>
+            <template v-if="modelMap.get(id)">
+              <p class="text-[11px] text-faint">
+                {{ modelMap.get(id)?.brand }} · {{ modelMap.get(id)?.category }}
+              </p>
+              <p class="mt-1 truncate text-[14px] font-semibold text-ink">
+                {{ modelMap.get(id)?.model }}
+              </p>
+            </template>
+            <template v-else>
+              <p class="text-[11px] text-faint">未收录设备</p>
+              <p class="mt-1 truncate text-[14px] font-semibold text-muted">
+                该型号已从器材目录移除
+              </p>
+            </template>
           </article>
         </div>
         <div v-else class="rounded-card border border-line bg-surface py-12 text-center text-[13px] text-faint">

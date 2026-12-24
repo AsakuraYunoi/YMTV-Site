@@ -30,6 +30,18 @@
           {
             "id": "dji-inspire3",
             "name": "Inspire 3"
+          },
+          {
+            "id": "model-b6905a6e-370e-4b92-8acb-ab9975ea8b33",
+            "name": "Mini 3"
+          },
+          {
+            "id": "model-d93cc75a-8578-496c-aabd-8d68bfea894d",
+            "name": "Mavic 4 Pro"
+          },
+          {
+            "id": "model-e86fdb57-ae43-471d-9e31-996fe2df593f",
+            "name": "Air 3S"
           }
         ]
       },
@@ -48,6 +60,18 @@
           {
             "id": "dji-osmo-pocket3",
             "name": "Osmo Pocket 3"
+          },
+          {
+            "id": "model-251beee2-6d16-4616-b50b-5984fd5c08d8",
+            "name": "Osmo Action 5 Pro"
+          },
+          {
+            "id": "model-8b67bde9-5f5a-4daf-8f42-edd07bc71002",
+            "name": "Osmo Action 6"
+          },
+          {
+            "id": "model-3c8733ea-d806-4114-b8c6-f6c519755cef",
+            "name": "Osmo Pocket 4"
           }
         ]
       },
@@ -74,6 +98,10 @@
           {
             "id": "dji-ronin4d",
             "name": "Ronin 4D"
+          },
+          {
+            "id": "model-beb95ace-933b-4c50-96a3-dcfef600cd1f",
+            "name": "RS 4 Mini"
           }
         ]
       }

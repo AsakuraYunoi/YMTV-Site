@@ -1059,6 +1059,10 @@ onBeforeUnmount(clearCardPreview)
                   </p>
                   <p class="mt-1 truncate text-[14px] font-semibold text-ink">{{ modelMap.get(id)?.model }}</p>
                 </div>
+                <div v-else class="min-w-0 flex-1">
+                  <p class="text-[11px] font-medium text-faint">未收录设备</p>
+                  <p class="mt-1 truncate text-[14px] font-semibold text-muted">该型号已从目录移除</p>
+                </div>
                 <button
                   type="button"
                   :aria-label="`移除${modelMap.get(id)?.model ?? ''}`"

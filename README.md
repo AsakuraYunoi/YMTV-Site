@@ -58,7 +58,7 @@ gh auth refresh -s read:packages && REG=$(sed -n 's|^@asakurayunoi:registry=.*//
 **Windows（PowerShell）：**
 
 ```powershell
-gh auth refresh -s read:packages; $reg = (((Get-Content frontend\.npmrc) -match '^@asakurayunoi:registry=' | Select-Object -First 1) -replace '^.*//','').Trim().TrimEnd('/'); $token = (gh auth token).Trim(); $npmrc = "$env:USERPROFILE\.npmrc"; $lines = if (Test-Path $npmrc) { Get-Content $npmrc | Where-Object { $_ -notlike "//$reg/:_authToken=*" } } else { @() }; Set-Content -Path $npmrc -Value ($lines + "//$reg/:_authToken=$token")
+gh auth refresh -s read:packages; $reg = (((@(Get-Content frontend\.npmrc) -match '^@asakurayunoi:registry=') | Select-Object -First 1) -replace '^.*//','').Trim().TrimEnd('/'); $token = (gh auth token).Trim(); $npmrc = "$env:USERPROFILE\.npmrc"; $lines = @(if (Test-Path $npmrc) { Get-Content $npmrc | Where-Object { $_ -notlike "//$reg/:_authToken=*" -and $_ -notlike "//True/:_authToken=*" } }); Set-Content -Path $npmrc -Value ($lines + "//$reg/:_authToken=$token")
 ```
 
 > 每次令牌过期（约 8 小时）或报 `401 Unauthorized` 时，重新复制对应平台的整行命令执行一次即可。

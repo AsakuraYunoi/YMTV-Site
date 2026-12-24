@@ -14,7 +14,6 @@
     "@fortawesome/fontawesome-svg-core": "^6.7.2",
     "@fortawesome/free-solid-svg-icons": "^6.7.2",
     "@fortawesome/vue-fontawesome": "^3.0.8",
-    "@asakurayunoi/yunopass-sdk": "0.1.0",
     "motion-v": "^2.15.0",
     "pinia": "^3.0.3",
     "reka-ui": "^2.12.0",

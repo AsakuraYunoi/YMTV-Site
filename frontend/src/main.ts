@@ -24,17 +24,25 @@ app.directive('squircle', vSquircle)
 const store = useAppStore(pinia)
 const hydrated = store.hydrateFromCache()
 
-if (hydrated) {
-  // 命中本地快照：0ms 立即挂载渲染，后台静默刷新最新数据与会话令牌
-  app.use(router)
-  await router.isReady()
-  app.mount('#app')
-  void store.bootstrap(true).catch(() => undefined)
-} else {
-  await store.bootstrap().catch(() => undefined)
-  app.use(router)
-  await router.isReady()
-  app.mount('#app')
+async function startApp() {
+  if (hydrated) {
+    // 命中本地快照：0ms 立即挂载渲染，后台静默刷新最新数据与会话令牌
+    app.use(router)
+    await router.isReady()
+    app.mount('#app')
+    void store.bootstrap(true).catch(() => undefined)
+  } else {
+    // 首次访问时最多等待 6 秒，避免弱网或代理抖动导致 Safari 长时间白屏
+    await Promise.race([
+      store.bootstrap().catch(() => undefined),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 6000))
+    ])
+    app.use(router)
+    await router.isReady()
+    app.mount('#app')
+  }
+
+  store.startPolling()
 }
 
-store.startPolling()
+void startApp()

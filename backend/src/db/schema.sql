@@ -270,3 +270,9 @@ CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE OF title, content, author
         COALESCE((SELECT name FROM members WHERE id = new.author_id), '')
       );
     END;
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+  member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+  preferences_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL
+);

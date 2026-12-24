@@ -48,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/profile/pinned-note", put(set_profile_pinned_note))
         .route("/profile/apply-staff", post(apply_staff))
         .route("/profile/complete-onboarding", post(complete_onboarding))
+        .route("/preferences", get(get_preferences).put(update_preferences))
         .route("/members/{id}", get(get_member_profile))
         .route("/notes", get(list_notes).post(create_note))
         .route(
@@ -2275,6 +2276,89 @@ async fn complete_onboarding(
     })?;
 
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(serde::Deserialize)]
+struct UserPreferencesInput {
+    preferences: Value,
+}
+
+async fn get_preferences(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let user = require_auth(&state.read_pool, &headers)?;
+    let row: Option<(String, String)> = state
+        .read_pool
+        .lock()
+        .query_row(
+            "SELECT preferences_json, updated_at FROM user_preferences WHERE member_id = ?",
+            params![&user.member_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match row {
+        Some((raw, updated_at)) => {
+            let parsed: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            let prefs = if parsed.is_object() { parsed } else { json!({}) };
+            Ok(Json(json!({ "preferences": prefs, "updatedAt": updated_at })))
+        }
+        None => Ok(Json(json!({ "preferences": {}, "updatedAt": Value::Null }))),
+    }
+}
+
+async fn update_preferences(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<UserPreferencesInput>,
+) -> ApiResult<Json<Value>> {
+    let user = require_auth(&state.pool, &headers)?;
+    require_csrf(&headers, &user)?;
+    let Some(incoming) = input.preferences.as_object() else {
+        return Err(ApiError::BadRequest("偏好设置格式不正确，应为 JSON 对象。".into()));
+    };
+    const MAX_PREFERENCES_BYTES: usize = 64 * 1024;
+    let now = now_iso();
+    let mut conn = state.pool.lock();
+    let transaction = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let existing_raw: Option<(String,)> = transaction
+        .query_row(
+            "SELECT preferences_json FROM user_preferences WHERE member_id = ?",
+            params![&user.member_id],
+            |row| Ok((row.get(0)?,)),
+        )
+        .optional()?;
+    let mut merged = existing_raw
+        .and_then(|(raw,)| serde_json::from_str::<serde_json::Map<String, Value>>(&raw).ok())
+        .unwrap_or_default();
+    for (key, value) in incoming {
+        let trimmed = key.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return Err(ApiError::BadRequest("偏好设置键名无效。".into()));
+        }
+        if value.is_null() {
+            merged.remove(trimmed);
+        } else {
+            merged.insert(trimmed.to_string(), value.clone());
+        }
+    }
+    let serialized = serde_json::to_string(&merged)
+        .map_err(|e| ApiError::Internal(format!("序列化偏好设置失败：{e}")))?;
+    if serialized.len() > MAX_PREFERENCES_BYTES {
+        return Err(ApiError::BadRequest("偏好设置数据过大（上限 64 KB）。".into()));
+    }
+    transaction.execute(
+        "INSERT INTO user_preferences (member_id, preferences_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(member_id) DO UPDATE SET preferences_json = excluded.preferences_json, updated_at = excluded.updated_at",
+        params![&user.member_id, &serialized, &now],
+    )?;
+    transaction.commit()?;
+    Ok(Json(json!({
+        "ok": true,
+        "preferences": Value::Object(merged),
+        "updatedAt": now
+    })))
 }
 
 async fn set_profile_pinned_note(

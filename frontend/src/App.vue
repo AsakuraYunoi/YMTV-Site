@@ -2,6 +2,8 @@
 import { watch } from 'vue'
 import { AnimateUIProvider } from '@animate-ui/vue/provider'
 import { useAppStore } from './stores/app'
+import { hydrateUserPreferences } from './composables/useUserPreferences'
+import { syncThemeFromUserPreferences } from './composables/useTheme'
 import AppToast from './components/AppToast.vue'
 import ImageLightbox from './components/ImageLightbox.vue'
 import EmailBindModal from './components/EmailBindModal.vue'
@@ -17,6 +19,17 @@ watch(
     void store.syncYunoPassProfile().catch(() => {
       if (lastSyncedYunoPassId === ypId) lastSyncedYunoPassId = ''
     })
+  },
+  { immediate: true }
+)
+
+watch(
+  () => [store.currentUserId, store.csrfToken] as const,
+  async ([memberId, csrf]) => {
+    await hydrateUserPreferences(memberId ?? null, csrf ?? null)
+    if (memberId) {
+      syncThemeFromUserPreferences()
+    }
   },
   { immediate: true }
 )

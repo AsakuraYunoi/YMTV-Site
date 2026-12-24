@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from '@animate-ui/vue/primitives/reka-ui/popover'
 import { usePageMeta } from '../../composables/usePageMeta'
 import { useToast } from '../../composables/useToast'
+import { useUserPreferences } from '../../composables/useUserPreferences'
 import { useAppStore } from '../../stores/app'
 import AdminPageHeader from '../../components/admin/AdminPageHeader.vue'
 import AdminSelect from '../../components/admin/AdminSelect.vue'
@@ -31,6 +32,7 @@ usePageMeta(
 
 const store = useAppStore()
 const toast = useToast()
+const { prefsVersion, getUserPreference, setUserPreference } = useUserPreferences()
 
 // 通用状态
 const search = ref('')
@@ -87,33 +89,28 @@ const UNIFIED_COLUMNS: ColumnDef[] = [
   { key: 'updated_at', label: '更新时间', defaultVisible: false }
 ]
 
-const COLS_KEY = 'ymtv_members_unified_columns_v1'
+const COLS_PREF_KEY = 'membersColumns'
 
 function loadColumns(): UnifiedColumnKey[] {
-  try {
-    const raw = localStorage.getItem(COLS_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as UnifiedColumnKey[]
-      const valid = new Set(UNIFIED_COLUMNS.map((c) => c.key))
-      const filtered = parsed.filter((k) => valid.has(k))
-      if (filtered.length > 0) return filtered
-    }
-  } catch {
-    // ignore storage errors
+  const parsed = getUserPreference<UnifiedColumnKey[]>(COLS_PREF_KEY)
+  if (Array.isArray(parsed)) {
+    const valid = new Set(UNIFIED_COLUMNS.map((c) => c.key))
+    const filtered = parsed.filter((k) => valid.has(k))
+    if (filtered.length > 0) return filtered
   }
   return UNIFIED_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)
 }
 
 function saveColumns(cols: UnifiedColumnKey[]) {
-  try {
-    localStorage.setItem(COLS_KEY, JSON.stringify(cols))
-  } catch {
-    // ignore storage errors
-  }
+  setUserPreference(COLS_PREF_KEY, [...cols])
 }
 
 const visibleCols = ref<UnifiedColumnKey[]>(loadColumns())
 const showColPicker = ref(false)
+
+watch(prefsVersion, () => {
+  visibleCols.value = loadColumns()
+})
 
 function isCol(key: UnifiedColumnKey) {
   return visibleCols.value.includes(key)

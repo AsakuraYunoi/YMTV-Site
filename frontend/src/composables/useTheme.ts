@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { getUserPreference, setUserPreference } from './useUserPreferences'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
@@ -18,6 +19,18 @@ function readSavedPreference(): ThemePreference {
     // ignore storage errors
   }
   return 'system'
+}
+
+function writeLocalThemeCache(pref: ThemePreference) {
+  try {
+    if (pref === 'system') {
+      window.localStorage.removeItem(STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(STORAGE_KEY, pref)
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function applyThemeToDom(pref: ThemePreference, isDark: boolean) {
@@ -57,6 +70,16 @@ export function initTheme() {
   })
 }
 
+export function syncThemeFromUserPreferences() {
+  initTheme()
+  const remote = getUserPreference<string>('theme')
+  const next: ThemePreference =
+    remote === 'light' || remote === 'dark' || remote === 'system' ? remote : 'system'
+  preference.value = next
+  writeLocalThemeCache(next)
+  applyThemeToDom(next, next === 'dark' || (next === 'system' && systemDark.value))
+}
+
 export function useTheme() {
   initTheme()
 
@@ -70,15 +93,8 @@ export function useTheme() {
 
   function setTheme(next: ThemePreference) {
     preference.value = next
-    try {
-      if (next === 'system') {
-        window.localStorage.removeItem(STORAGE_KEY)
-      } else {
-        window.localStorage.setItem(STORAGE_KEY, next)
-      }
-    } catch {
-      // ignore storage errors
-    }
+    writeLocalThemeCache(next)
+    setUserPreference('theme', next === 'system' ? null : next)
     applyThemeToDom(next, next === 'dark' || (next === 'system' && systemDark.value))
   }
 

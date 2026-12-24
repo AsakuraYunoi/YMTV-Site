@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { usePageMeta } from '../../composables/usePageMeta'
 import { useAppStore } from '../../stores/app'
 import { useToast } from '../../composables/useToast'
+import { useUserPreferences } from '../../composables/useUserPreferences'
 import AdminPageHeader from '../../components/admin/AdminPageHeader.vue'
 import AvatarBadge from '../../components/AvatarBadge.vue'
 import CopyStatusBadge from '../../components/CopyStatusBadge.vue'
@@ -22,12 +23,13 @@ usePageMeta(
 
 const store = useAppStore()
 const toast = useToast()
+const { prefsVersion, getUserPreference, setUserPreference } = useUserPreferences()
 
 // ============================================================================
-// Apple 风格小组件磁吸/拖拽布局配置（localStorage 持久化）
+// Apple 风格小组件磁吸/拖拽布局配置（按账号持久化并同步后端）
 // ============================================================================
-const LAYOUT_STORAGE_KEY = 'ymtv-admin-overview-layout-v1'
-const USAGE_STORAGE_KEY = 'ymtv-admin-quicklink-usage-v1'
+const LAYOUT_PREF_KEY = 'overviewLayout'
+const USAGE_PREF_KEY = 'quicklinkUsage'
 
 type KpiId =
   | 'members'
@@ -101,51 +103,43 @@ const BASE_QUICK_LINKS = [
 ]
 
 function loadLayout(): LayoutConfig {
-  try {
-    const raw = localStorage.getItem(LAYOUT_STORAGE_KEY)
-    if (!raw) return { kpis: [...DEFAULT_LAYOUT.kpis], panels: [...DEFAULT_LAYOUT.panels] }
-    const parsed = JSON.parse(raw) as Partial<LayoutConfig>
-    const validKpis = new Set<string>(ALL_KPI_IDS.map((k) => k.id))
-    const validPanels = new Set<string>(ALL_PANEL_IDS.map((p) => p.id))
-    const kpis =
-      Array.isArray(parsed.kpis) &&
-      parsed.kpis.length === 4 &&
-      parsed.kpis.every((id) => id === null || validKpis.has(id))
-        ? (parsed.kpis as LayoutConfig['kpis'])
-        : ([...DEFAULT_LAYOUT.kpis] as LayoutConfig['kpis'])
-    const panels =
-      Array.isArray(parsed.panels) &&
-      parsed.panels.length === 2 &&
-      parsed.panels.every((id) => id === null || validPanels.has(id))
-        ? (parsed.panels as LayoutConfig['panels'])
-        : ([...DEFAULT_LAYOUT.panels] as LayoutConfig['panels'])
-    return { kpis, panels }
-  } catch {
+  const parsed = getUserPreference<Partial<LayoutConfig>>(LAYOUT_PREF_KEY)
+  if (!parsed || typeof parsed !== 'object') {
     return { kpis: [...DEFAULT_LAYOUT.kpis], panels: [...DEFAULT_LAYOUT.panels] }
   }
+  const validKpis = new Set<string>(ALL_KPI_IDS.map((k) => k.id))
+  const validPanels = new Set<string>(ALL_PANEL_IDS.map((p) => p.id))
+  const kpis =
+    Array.isArray(parsed.kpis) &&
+    parsed.kpis.length === 4 &&
+    parsed.kpis.every((id) => id === null || validKpis.has(id))
+      ? (parsed.kpis as LayoutConfig['kpis'])
+      : ([...DEFAULT_LAYOUT.kpis] as LayoutConfig['kpis'])
+  const panels =
+    Array.isArray(parsed.panels) &&
+    parsed.panels.length === 2 &&
+    parsed.panels.every((id) => id === null || validPanels.has(id))
+      ? (parsed.panels as LayoutConfig['panels'])
+      : ([...DEFAULT_LAYOUT.panels] as LayoutConfig['panels'])
+  return { kpis, panels }
 }
 
 function persistLayout(next: LayoutConfig) {
-  try {
-    localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage quota errors
-  }
+  setUserPreference(LAYOUT_PREF_KEY, next)
 }
 
 function loadUsage(): Record<string, QuickLinkUsage> {
-  try {
-    const raw = localStorage.getItem(USAGE_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Record<string, QuickLinkUsage>
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
+  const parsed = getUserPreference<Record<string, QuickLinkUsage>>(USAGE_PREF_KEY)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
 }
 
 const layout = ref<LayoutConfig>(loadLayout())
 const usageMap = ref<Record<string, QuickLinkUsage>>(loadUsage())
+
+watch(prefsVersion, () => {
+  layout.value = loadLayout()
+  usageMap.value = loadUsage()
+})
 
 // 编辑模式与拖拽状态
 const isEditing = ref(false)
@@ -322,11 +316,7 @@ function recordQuickLinkClick(to: string) {
     [to]: { count: prev.count + 1, lastAt: Date.now() }
   }
   usageMap.value = next
-  try {
-    localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(next))
-  } catch {
-    // ignore storage errors
-  }
+  setUserPreference(USAGE_PREF_KEY, next)
 }
 
 const sortedQuickLinks = computed(() =>

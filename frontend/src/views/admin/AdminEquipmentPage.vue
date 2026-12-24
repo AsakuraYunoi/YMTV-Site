@@ -23,9 +23,12 @@ const feedback = useActionFeedback()
 const activeTab = ref<'catalog' | 'station'>('catalog')
 
 // Equipment catalog modal state
+const CUSTOM_OPTION = '__custom__'
 const modalOpen = ref(false)
 const brandId = ref('')
+const customBrandName = ref('')
 const categoryId = ref('')
+const customCategoryName = ref('')
 const modelName = ref('')
 const error = ref('')
 const catalogSaveState = ref<ActionButtonState>('idle')
@@ -53,10 +56,28 @@ const totalModels = computed(() =>
 const totalCategories = computed(() =>
   store.equipmentBrands.reduce((total, brand) => total + brand.categories.length, 0)
 )
-const selectedBrand = computed(() => store.equipmentBrands.find((brand) => brand.id === brandId.value))
-const selectedCategory = computed(() =>
-  selectedBrand.value?.categories.find((category) => category.id === categoryId.value)
+const selectedBrand = computed(() =>
+  brandId.value && brandId.value !== CUSTOM_OPTION
+    ? store.equipmentBrands.find((brand) => brand.id === brandId.value)
+    : undefined
 )
+const selectedCategory = computed(() =>
+  categoryId.value && categoryId.value !== CUSTOM_OPTION
+    ? selectedBrand.value?.categories.find((category) => category.id === categoryId.value)
+    : undefined
+)
+const isCustomBrand = computed(() => brandId.value === CUSTOM_OPTION)
+const isCustomCategory = computed(() => isCustomBrand.value || categoryId.value === CUSTOM_OPTION)
+
+const brandSelectOptions = computed(() => [
+  ...store.equipmentBrands.map((brand) => ({ value: brand.id, label: brand.name })),
+  { value: CUSTOM_OPTION, label: '+ 自定义新品牌…' }
+])
+
+const categorySelectOptions = computed(() => [
+  ...(selectedBrand.value?.categories ?? []).map((category) => ({ value: category.id, label: category.name })),
+  { value: CUSTOM_OPTION, label: '+ 自定义新分类…' }
+])
 
 const tabItems = computed(() => [
   { id: 'catalog' as const, label: '个人设备目录', count: totalModels.value },
@@ -65,58 +86,164 @@ const tabItems = computed(() => [
 
 function openModal(presetBrand = '', presetCategory = '') {
   brandId.value = presetBrand
-  categoryId.value = presetCategory
+  customBrandName.value = ''
+  categoryId.value = presetBrand === CUSTOM_OPTION ? CUSTOM_OPTION : presetCategory
+  customCategoryName.value = ''
   modelName.value = ''
   error.value = ''
   catalogSaveState.value = 'idle'
   modalOpen.value = true
 }
 
+function handleBrandChange(nextBrandId: string) {
+  customBrandName.value = ''
+  customCategoryName.value = ''
+  categoryId.value = nextBrandId === CUSTOM_OPTION ? CUSTOM_OPTION : ''
+  error.value = ''
+}
+
+function handleCategoryChange() {
+  customCategoryName.value = ''
+  error.value = ''
+}
+
 async function handleSubmit() {
-  if (!brandId.value || !categoryId.value) {
-    error.value = '请选择品牌与设备大类。'
+  const trimmedModel = modelName.value.trim()
+  const trimmedBrand = customBrandName.value.trim()
+  const trimmedCategory = customCategoryName.value.trim()
+
+  if (!brandId.value) {
+    error.value = '请选择品牌，或选择「自定义新品牌」。'
     return
   }
-  if (!modelName.value.trim()) {
+  if (isCustomBrand.value && !trimmedBrand) {
+    error.value = '请填写自定义品牌名称。'
+    return
+  }
+  if (!isCustomCategory.value && !categoryId.value) {
+    error.value = '请选择设备大类，或选择「自定义新分类」。'
+    return
+  }
+  if (isCustomCategory.value && !trimmedCategory) {
+    error.value = '请填写自定义设备大类名称。'
+    return
+  }
+  if (!isCustomBrand.value && !isCustomCategory.value && !trimmedModel) {
     error.value = '请填写设备型号名称。'
     return
   }
-  if (selectedCategory.value?.models.some((model) => model.name === modelName.value.trim())) {
-    error.value = '该设备大类下已存在同名型号。'
+
+  // Build updated catalog (merge into existing brand/category if same name already exists)
+  let next: EquipmentBrand[] = store.equipmentBrands.map((brand) => ({
+    ...brand,
+    categories: brand.categories.map((cat) => ({
+      ...cat,
+      models: [...cat.models]
+    }))
+  }))
+
+  let targetBrand: EquipmentBrand | undefined
+  if (isCustomBrand.value) {
+    targetBrand = next.find((b) => b.name.trim().toLowerCase() === trimmedBrand.toLowerCase())
+    if (!targetBrand) {
+      targetBrand = {
+        id: `brand-${crypto.randomUUID()}`,
+        name: trimmedBrand,
+        categories: []
+      }
+      next = [...next, targetBrand]
+    }
+  } else {
+    targetBrand = next.find((b) => b.id === brandId.value)
+  }
+
+  if (!targetBrand) {
+    error.value = '未找到所选品牌。'
     return
   }
-  const next: EquipmentBrand[] = store.equipmentBrands.map((brand) =>
-    brand.id !== brandId.value
-      ? brand
-      : {
-          ...brand,
-          categories: brand.categories.map((category) =>
-            category.id !== categoryId.value
-              ? category
-              : {
-                  ...category,
-                  models: [
-                    ...category.models,
-                    {
-                      id: `model-${crypto.randomUUID()}`,
-                      name: modelName.value.trim()
-                    }
-                  ]
-                }
-          )
-        }
-  )
+
+  let targetCategory = isCustomCategory.value
+    ? targetBrand.categories.find((c) => c.name.trim().toLowerCase() === trimmedCategory.toLowerCase())
+    : targetBrand.categories.find((c) => c.id === categoryId.value)
+
+  const creatingNewCategory = isCustomCategory.value && !targetCategory
+  if (creatingNewCategory) {
+    targetCategory = {
+      id: `cat-${crypto.randomUUID()}`,
+      name: trimmedCategory,
+      models: []
+    }
+    targetBrand.categories.push(targetCategory)
+  }
+
+  if (!targetCategory) {
+    error.value = '未找到所选设备大类。'
+    return
+  }
+
+  if (trimmedModel) {
+    if (targetCategory.models.some((m) => m.name.trim().toLowerCase() === trimmedModel.toLowerCase())) {
+      error.value = '该设备大类下已存在同名型号。'
+      return
+    }
+    targetCategory.models.push({
+      id: `model-${crypto.randomUUID()}`,
+      name: trimmedModel
+    })
+  } else if (!creatingNewCategory && !isCustomBrand.value) {
+    error.value = '该品牌下已存在同名设备大类，请输入型号名称或换一个分类名。'
+    return
+  }
+
   error.value = ''
   const res = await feedback.run(catalogSaveState, () => store.updateEquipmentCatalog(next), {
     minLoadingMs: 420,
     holdMs: 900
   })
   if (res.ok) {
-    toast.success('设备型号已添加')
+    toast.success(trimmedModel ? '设备目录已更新' : '品牌与设备大类已添加')
     await feedback.sleep(520)
     modalOpen.value = false
   } else {
-    error.value = res.error instanceof Error ? res.error.message : '型号添加失败。'
+    error.value = res.error instanceof Error ? res.error.message : '保存失败。'
+  }
+}
+
+async function removeCategory(brandIdValue: string, categoryIdValue: string) {
+  const brand = store.equipmentBrands.find((b) => b.id === brandIdValue)
+  const category = brand?.categories.find((c) => c.id === categoryIdValue)
+  if (!brand || !category) return
+  const warnModels =
+    category.models.length > 0
+      ? `该分类下的 ${category.models.length} 个型号及成员已登记记录会同步移除。`
+      : ''
+  if (!window.confirm(`确认移除「${brand.name} · ${category.name}」分类吗？${warnModels}`)) return
+  const next = store.equipmentBrands.map((b) =>
+    b.id !== brandIdValue
+      ? b
+      : { ...b, categories: b.categories.filter((c) => c.id !== categoryIdValue) }
+  )
+  try {
+    await store.updateEquipmentCatalog(next)
+    toast.success(`已移除分类「${category.name}」`)
+  } catch (caught) {
+    toast.error(caught instanceof Error ? caught.message : '分类移除失败。')
+  }
+}
+
+async function removeBrand(brandIdValue: string) {
+  const brand = store.equipmentBrands.find((b) => b.id === brandIdValue)
+  if (!brand) return
+  const modelCount = brand.categories.reduce((sum, c) => sum + c.models.length, 0)
+  const warnModels =
+    modelCount > 0 ? `该品牌下的 ${modelCount} 个型号及成员已登记记录会同步移除。` : ''
+  if (!window.confirm(`确认移除品牌「${brand.name}」吗？${warnModels}`)) return
+  const next = store.equipmentBrands.filter((b) => b.id !== brandIdValue)
+  try {
+    await store.updateEquipmentCatalog(next)
+    toast.success(`已移除品牌「${brand.name}」`)
+  } catch (caught) {
+    toast.error(caught instanceof Error ? caught.message : '品牌移除失败。')
   }
 }
 
@@ -236,10 +363,16 @@ async function markReturned(loanId: string) {
       description="维护成员可选个人设备目录，以及电视台公用器材资产与借还状态。"
     >
       <template #actions>
-        <button v-if="activeTab === 'catalog'" type="button" class="btn-primary" @click="openModal()">
-          <FontAwesomeIcon icon="plus" class="h-3 w-3" />
-          添加设备型号
-        </button>
+        <div v-if="activeTab === 'catalog'" class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn-secondary" @click="openModal(CUSTOM_OPTION, CUSTOM_OPTION)">
+            <FontAwesomeIcon icon="plus" class="h-3 w-3" />
+            新增品牌 / 分类
+          </button>
+          <button type="button" class="btn-primary" @click="openModal()">
+            <FontAwesomeIcon icon="plus" class="h-3 w-3" />
+            添加设备型号
+          </button>
+        </div>
         <button v-else type="button" class="btn-primary" @click="openCreateGear">
           <FontAwesomeIcon icon="plus" class="h-3 w-3" />
           新增公用器材
@@ -287,20 +420,58 @@ async function markReturned(loanId: string) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              class="btn-secondary !min-h-[32px] shrink-0 !rounded-full !px-3 !text-[12px]"
-              @click="openModal(brand.id, brand.categories[0]?.id)"
-            >
-              <FontAwesomeIcon icon="plus" class="h-2.5 w-2.5" />
-              添加
-            </button>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                class="btn-secondary !min-h-[32px] shrink-0 !rounded-full !px-3 !text-[12px]"
+                @click="openModal(brand.id, CUSTOM_OPTION)"
+              >
+                <FontAwesomeIcon icon="plus" class="h-2.5 w-2.5" />
+                分类
+              </button>
+              <button
+                type="button"
+                class="btn-secondary !min-h-[32px] shrink-0 !rounded-full !px-3 !text-[12px]"
+                @click="openModal(brand.id, brand.categories[0]?.id ?? CUSTOM_OPTION)"
+              >
+                <FontAwesomeIcon icon="plus" class="h-2.5 w-2.5" />
+                型号
+              </button>
+              <button
+                type="button"
+                :aria-label="`移除品牌 ${brand.name}`"
+                class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-faint transition-colors hover:bg-rose-500/10 hover:text-danger"
+                @click="removeBrand(brand.id)"
+              >
+                <FontAwesomeIcon icon="trash-alt" class="h-3 w-3" />
+              </button>
+            </div>
           </div>
           <div class="mt-4 space-y-4">
             <div v-for="category in brand.categories" :key="category.id">
               <div class="flex items-center justify-between gap-2">
-                <h3 class="text-[12px] font-medium text-muted">{{ category.name }}</h3>
-                <span class="font-mono text-[10px] text-faint">{{ category.models.length }}</span>
+                <div class="flex min-w-0 items-center gap-2">
+                  <h3 class="truncate text-[12px] font-medium text-muted">{{ category.name }}</h3>
+                  <span class="font-mono text-[10px] text-faint">{{ category.models.length }}</span>
+                </div>
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    :aria-label="`在 ${category.name} 下添加型号`"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-canvas hover:text-ink"
+                    @click="openModal(brand.id, category.id)"
+                  >
+                    <FontAwesomeIcon icon="plus" class="h-2.5 w-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    :aria-label="`移除分类 ${category.name}`"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-rose-500/10 hover:text-danger"
+                    @click="removeCategory(brand.id, category.id)"
+                  >
+                    <FontAwesomeIcon icon="times" class="h-2.5 w-2.5" />
+                  </button>
+                </div>
               </div>
               <div class="mt-2 flex flex-wrap gap-1.5">
                 <span
@@ -455,8 +626,8 @@ async function markReturned(loanId: string) {
 
     <AppModal
       :open="modalOpen"
-      title="添加设备型号"
-      description="型号添加后会立即出现在成员个人主页的设备选择列表中。"
+      :title="isCustomBrand ? '新增品牌与设备分类' : isCustomCategory ? '新增设备分类' : '添加设备型号'"
+      description="支持选择已有品牌/分类，或直接自定义新增品牌与设备大类；保存后立即同步至成员设备选择列表。"
       @close="modalOpen = false"
     >
       <div class="space-y-4">
@@ -465,24 +636,56 @@ async function markReturned(loanId: string) {
           <AdminSelect
             v-model="brandId"
             aria-label="品牌"
-            placeholder="选择品牌"
-            :options="store.equipmentBrands.map((brand) => ({ value: brand.id, label: brand.name }))"
-            @update:model-value="categoryId = ''; error = ''"
+            placeholder="选择品牌或自定义新品牌"
+            :options="brandSelectOptions"
+            @update:model-value="handleBrandChange"
+          />
+          <input
+            v-if="isCustomBrand"
+            v-model="customBrandName"
+            type="text"
+            maxlength="30"
+            placeholder="输入新品牌名称，例如：松下 / 适马 / 罗德"
+            class="field-input mt-2"
+            @input="error = ''"
           />
         </div>
         <div class="block">
           <span class="mb-1.5 block text-[12px] font-medium text-muted">设备大类</span>
-          <AdminSelect
-            v-model="categoryId"
-            aria-label="设备大类"
-            :disabled="!selectedBrand"
-            :placeholder="selectedBrand ? '选择设备大类' : '请先选择品牌'"
-            :options="(selectedBrand?.categories ?? []).map((category) => ({ value: category.id, label: category.name }))"
-            @update:model-value="error = ''"
-          />
+          <template v-if="isCustomBrand">
+            <input
+              v-model="customCategoryName"
+              type="text"
+              maxlength="30"
+              placeholder="输入设备大类，例如：微单 / 无人机 / 镜头 / 麦克风"
+              class="field-input"
+              @input="error = ''"
+            />
+          </template>
+          <template v-else>
+            <AdminSelect
+              v-model="categoryId"
+              aria-label="设备大类"
+              :disabled="!selectedBrand"
+              :placeholder="selectedBrand ? '选择设备大类或自定义新分类' : '请先选择品牌'"
+              :options="categorySelectOptions"
+              @update:model-value="handleCategoryChange"
+            />
+            <input
+              v-if="categoryId === CUSTOM_OPTION"
+              v-model="customCategoryName"
+              type="text"
+              maxlength="30"
+              placeholder="输入新设备大类，例如：无人机 / 镜头 / 麦克风 / 图传"
+              class="field-input mt-2"
+              @input="error = ''"
+            />
+          </template>
         </div>
         <label class="block">
-          <span class="mb-1.5 block text-[12px] font-medium text-muted">型号名称</span>
+          <span class="mb-1.5 block text-[12px] font-medium text-muted">
+            型号名称{{ isCustomCategory ? '（选填，可仅创建分类）' : '' }}
+          </span>
           <input v-model="modelName" type="text" maxlength="50" placeholder="例如：Mavic 4 Pro" class="field-input" @input="error = ''" />
         </label>
         <p v-if="error" class="text-[12px] text-danger">{{ error }}</p>
@@ -490,10 +693,10 @@ async function markReturned(loanId: string) {
           <button type="button" class="btn-secondary" @click="modalOpen = false">取消</button>
           <AdminActionButton
             :state="catalogSaveState"
-            label="添加型号"
-            loading-label="添加中…"
-            success-label="已添加"
-            error-label="添加失败"
+            :label="modelName.trim() ? '保存并添加' : '创建分类'"
+            loading-label="保存中…"
+            success-label="已保存"
+            error-label="保存失败"
             @click="handleSubmit"
           />
         </div>
